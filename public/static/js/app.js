@@ -24,6 +24,8 @@ async function checkSession() {
       await showApp();
     } else {
       document.getElementById("loginForm").reset();
+      document.getElementById("loginForm").classList.remove("hidden");
+      document.getElementById("registerForm").classList.add("hidden");
       document.getElementById("loginScreen").classList.remove("hidden");
       document.getElementById("adminShell").classList.add("hidden");
       document.getElementById("collegeShell").classList.add("hidden");
@@ -36,17 +38,19 @@ async function checkSession() {
 
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const username = document.getElementById("loginUsername").value;
+  const username = document.getElementById("loginUsername").value;            // office/college code (unchanged)
+  const account_username = document.getElementById("loginAccountUsername").value.trim();
   const password = document.getElementById("loginPassword").value;
   const errBox = document.getElementById("loginError");
+  const okBox = document.getElementById("loginSuccess");
   errBox.classList.add("hidden");
-
+  okBox.classList.add("hidden");
 
   try {
     const res = await fetch("/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, account_username, password })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -1287,6 +1291,68 @@ function exportAftermathReport(incidentId) {
   }
   window.location.href = `/api/incidents/${targetId}/export`;
 }
+
+
+// --- Create Account (self-registration) ---
+(function setupRegistration() {
+  const $ = (id) => document.getElementById(id);
+  const loginForm = $("loginForm");
+  const registerForm = $("registerForm");
+
+  // Reuse the office list from the sign-in dropdown (CSU-NSRC admin accounts can't self-register)
+  $("regEntity").innerHTML =
+    '<option value="" disabled selected>-- Select Office or College --</option>' +
+    Array.from($("loginUsername").options)
+      .filter((o) => o.value && o.value !== "CSU-NSRC")
+      .map((o) => `<option value="${o.value}">${o.textContent}</option>`)
+      .join("");
+
+  function showAuthForm(which) {
+    loginForm.classList.toggle("hidden", which !== "login");
+    registerForm.classList.toggle("hidden", which !== "register");
+  }
+  $("showRegisterBtn").onclick = () => showAuthForm("register");
+  $("showLoginBtn").onclick = () => showAuthForm("login");
+
+  registerForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("registerError");
+    const fail = (msg) => { err.textContent = msg; err.classList.remove("hidden"); };
+    err.classList.add("hidden");
+
+    const data = {
+      full_name: $("regFullName").value.trim(),
+      entity: $("regEntity").value,
+      username: $("regUsername").value.trim(),
+      email: $("regEmail").value.trim(),
+      password: $("regPassword").value
+    };
+    if (data.username.length < 4) return fail("Username must be at least 4 characters.");
+    if (data.password.length < 8) return fail("Password must be at least 8 characters.");
+    if (data.password !== $("regPassword2").value) return fail("Passwords don't match.");
+
+    const btn = e.submitter;
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return fail(body.error || body.message || "Could not create the account. Try again.");
+      registerForm.reset();
+      showAuthForm("login");
+      const ok = $("loginSuccess");
+      ok.textContent = body.message || "Account created. Sign in with your new username.";
+      ok.classList.remove("hidden");
+    } catch (_) {
+      fail("Network error. Check your connection and try again.");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
 
 
 checkSession();
