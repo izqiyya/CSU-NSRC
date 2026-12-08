@@ -439,6 +439,72 @@ def register():
     return jsonify({"message": "Account created. Sign in with your new username."}), 201
 
 
+@app.route("/api/account/username", methods=["PATCH"])
+@login_required
+def change_username():
+    data = request.json or {}
+    new_username = (data.get("new_username") or "").strip()
+    password = data.get("password") or ""
+
+    if not USERNAME_RE.match(new_username):
+        return jsonify({"error": "Username must be 4-30 characters: letters, numbers, dot, dash or underscore."}), 400
+
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT password_hash FROM users WHERE user_id = %s", (session["user_id"],))
+    me = cur.fetchone()
+    if not me or not check_password_hash(me["password_hash"], password):
+        db.close()
+        return jsonify({"error": "Current password is incorrect."}), 401
+
+    cur.execute(
+        "SELECT 1 AS x FROM users WHERE UPPER(username) = UPPER(%s) AND user_id <> %s",
+        (new_username, session["user_id"]),
+    )
+    if cur.fetchone():
+        db.close()
+        return jsonify({"error": "That username is already taken."}), 409
+
+    try:
+        cur.execute("UPDATE users SET username = %s WHERE user_id = %s", (new_username, session["user_id"]))
+        db.commit()
+    except pg.DatabaseError:
+        db.close()
+        return jsonify({"error": "That username is already taken."}), 409
+    db.close()
+    session["username"] = new_username
+    return jsonify({"message": "Username updated.", "username": new_username})
+
+
+@app.route("/api/account/password", methods=["PATCH"])
+@login_required
+def change_password():
+    data = request.json or {}
+    current = data.get("current_password") or ""
+    new_password = data.get("new_password") or ""
+
+    if len(new_password) < 8:
+        return jsonify({"error": "New password must be at least 8 characters."}), 400
+    if new_password == current:
+        return jsonify({"error": "New password must be different from the current one."}), 400
+
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT password_hash FROM users WHERE user_id = %s", (session["user_id"],))
+    me = cur.fetchone()
+    if not me or not check_password_hash(me["password_hash"], current):
+        db.close()
+        return jsonify({"error": "Current password is incorrect."}), 401
+
+    cur.execute(
+        "UPDATE users SET password_hash = %s WHERE user_id = %s",
+        (generate_password_hash(new_password), session["user_id"]),
+    )
+    db.commit()
+    db.close()
+    return jsonify({"message": "Password updated."})
+
+
 @app.route("/api/logout", methods=["POST"])
 def logout():
     session.clear()

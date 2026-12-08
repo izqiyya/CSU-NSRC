@@ -105,6 +105,7 @@
           <select id="adminIncidentSelect"></select>
           <span id="adminIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
+        <button class="btn btn-ghost" onclick="openAccountModal()">My Account</button>
         <button class="btn btn-ghost" onclick="logout()">Sign Out</button>
       </div>
     </header>
@@ -511,6 +512,7 @@
           <select id="colIncidentSelect"></select>
           <span id="colIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
+        <button class="btn btn-ghost" onclick="openAccountModal()">My Account</button>
         <button class="btn btn-ghost" onclick="logout()">Log Out</button>
       </div>
     </header>
@@ -1001,7 +1003,44 @@
   </div>
 
 
-  <script src="/static/js/app.js?v=8"></script>
+  <!-- MODAL: MY ACCOUNT (change username / password) -->
+  <div id="modalAccount" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>My Account</h3>
+        <button class="close-btn" onclick="closeModal('modalAccount')">&times;</button>
+      </div>
+      <p class="text-sm text-muted">Signed in as <strong id="accCurrentUsername"></strong></p>
+
+      <form id="changeUsernameForm">
+        <h4 class="sub-heading">Change Username</h4>
+        <label for="accNewUsername">New username</label>
+        <input type="text" id="accNewUsername" placeholder="4-30 characters" minlength="4" maxlength="30" autocomplete="off" required />
+        <label for="accUsernamePassword">Current password</label>
+        <input type="password" id="accUsernamePassword" placeholder="Confirm with your password" autocomplete="current-password" required />
+        <div id="accUsernameMsg" class="hidden"></div>
+        <button type="submit" class="btn btn-primary w-full" style="margin-top: 0.75rem;">Save New Username</button>
+      </form>
+
+      <form id="changePasswordForm">
+        <h4 class="sub-heading">Change Password</h4>
+        <label for="accOldPassword">Current password</label>
+        <input type="password" id="accOldPassword" autocomplete="current-password" required />
+        <label for="accNewPassword">New password</label>
+        <input type="password" id="accNewPassword" placeholder="At least 8 characters" minlength="8" autocomplete="new-password" required />
+        <label for="accNewPassword2">Confirm new password</label>
+        <input type="password" id="accNewPassword2" autocomplete="new-password" required />
+        <div id="accPasswordMsg" class="hidden"></div>
+        <button type="submit" class="btn btn-primary w-full" style="margin-top: 0.75rem;">Save New Password</button>
+      </form>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('modalAccount')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js?v=9"></script>
 </body>
 </html>
 

@@ -1366,5 +1366,77 @@ function exportAftermathReport(incidentId) {
 })();
 
 
+// --- My Account: change username / password ---
+(function setupAccountSettings() {
+  const $ = (id) => document.getElementById(id);
+
+  function say(id, text, ok) {
+    const box = $(id);
+    box.textContent = text;
+    box.className = ok ? "success-box" : "error-box";
+  }
+
+  async function send(url, payload) {
+    try {
+      const res = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json().catch(() => ({}));
+      return { ok: res.ok, body };
+    } catch (_) {
+      return { ok: false, body: { error: "Network error. Please try again." } };
+    }
+  }
+
+  window.openAccountModal = function () {
+    $("changeUsernameForm").reset();
+    $("changePasswordForm").reset();
+    $("accUsernameMsg").className = "hidden";
+    $("accPasswordMsg").className = "hidden";
+    $("accCurrentUsername").textContent = currentUser ? currentUser.username : "";
+    openModal("modalAccount");
+  };
+
+  $("changeUsernameForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = e.submitter;
+    btn.disabled = true;
+    const { ok, body } = await send("/api/account/username", {
+      new_username: $("accNewUsername").value.trim(),
+      password: $("accUsernamePassword").value
+    });
+    btn.disabled = false;
+    if (!ok) return say("accUsernameMsg", body.error || "Could not change username.", false);
+
+    currentUser.username = body.username;
+    $("accCurrentUsername").textContent = body.username;
+    if (currentUser.role !== "CSU_NSRC_ADMIN") {
+      $("colPortalTitle").textContent = `${currentUser.username} — ${currentUser.college_code}`;
+    }
+    $("changeUsernameForm").reset();
+    say("accUsernameMsg", "Username updated. Use it the next time you sign in.", true);
+  });
+
+  $("changePasswordForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if ($("accNewPassword").value !== $("accNewPassword2").value) {
+      return say("accPasswordMsg", "New passwords don't match.", false);
+    }
+    const btn = e.submitter;
+    btn.disabled = true;
+    const { ok, body } = await send("/api/account/password", {
+      current_password: $("accOldPassword").value,
+      new_password: $("accNewPassword").value
+    });
+    btn.disabled = false;
+    if (!ok) return say("accPasswordMsg", body.error || "Could not change password.", false);
+    $("changePasswordForm").reset();
+    say("accPasswordMsg", "Password updated.", true);
+  });
+})();
+
+
 checkSession();
 
