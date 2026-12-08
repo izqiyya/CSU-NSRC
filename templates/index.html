@@ -40,7 +40,7 @@
 
         <div id="loginError" class="error-box hidden"></div>
         <div id="loginSuccess" class="success-box hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">LOGIN</button>
+        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Sign In to Office Portal</button>
 
         <p class="auth-switch">No account yet? <button type="button" class="link-btn" id="showRegisterBtn">Create an account</button></p>
       </form>
@@ -52,6 +52,18 @@
 
         <label for="regEntity">Office / College Entity</label>
         <select id="regEntity" required></select>
+
+        <div id="regNsrcExtra" class="hidden">
+          <label for="regUnit">Your Office within CSU-NSRC</label>
+          <select id="regUnit">
+            <option value="" disabled selected>-- Select your office --</option>
+            <option value="ERT">ERT</option>
+            <option value="Student Engagement and Linkages Office">Student Engagement and Linkages Office</option>
+          </select>
+
+          <label for="regAdminCode">CSU-NSRC Access Code</label>
+          <input type="password" id="regAdminCode" placeholder="Given to you by CSU-NSRC" autocomplete="off" />
+        </div>
 
         <label for="regUsername">Username</label>
         <input type="text" id="regUsername" placeholder="Choose a username (min. 4 characters)" minlength="4" autocomplete="username" required />
@@ -499,7 +511,7 @@
           <select id="colIncidentSelect"></select>
           <span id="colIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
-        <button class="btn btn-ghost" onclick="logout()">Log Out</button>
+        <button class="btn btn-ghost" onclick="logout()">Sign Out</button>
       </div>
     </header>
 
@@ -989,7 +1001,7 @@
   </div>
 
 
-  <script src="/static/js/app.js?v=7"></script>
+  <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>
 

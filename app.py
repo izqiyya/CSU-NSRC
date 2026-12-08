@@ -1,4 +1,5 @@
 import csv
+import hmac
 import io
 import os
 import re
@@ -13,6 +14,11 @@ app.secret_key = os.environ.get("SECRET_KEY", "csu-nsrc-office-secret-key-change
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
+
+# Code that ERT / Student Engagement and Linkages Office staff must enter to create a CSU-NSRC admin account.
+# Set NSRC_ADMIN_CODE on Render. If it is not set, admin sign-up is switched off.
+NSRC_ADMIN_CODE = os.environ.get("NSRC_ADMIN_CODE", "")
+NSRC_UNITS = ("ERT", "Student Engagement and Linkages Office")
 
 LOCAL_DB_CONFIG = {
     "host": os.environ.get("PGHOST", "localhost"),
@@ -222,6 +228,7 @@ def init_db():
 
     schema_statements += [
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS nsrc_unit TEXT;",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT DEFAULT 'Active';",
     ]
 
@@ -370,6 +377,8 @@ def register():
     username = (data.get("username") or "").strip()
     email = (data.get("email") or "").strip()
     password = data.get("password") or ""
+    unit = (data.get("unit") or "").strip()
+    admin_code = data.get("admin_code") or ""
 
     if not full_name or not entity or not username or not email or not password:
         return jsonify({"error": "Please fill in every field."}), 400
@@ -380,15 +389,27 @@ def register():
     if len(password) < 8:
         return jsonify({"error": "Password must be at least 8 characters."}), 400
 
+    is_admin = entity == "CSU-NSRC"
+    if is_admin:
+        # CSU-NSRC accounts (ERT and Student Engagement and Linkages Office) need the access code.
+        if unit not in NSRC_UNITS:
+            return jsonify({"error": "Select your office within CSU-NSRC."}), 400
+        if not NSRC_ADMIN_CODE:
+            return jsonify({"error": "CSU-NSRC account sign-up is not enabled. Contact the system administrator."}), 403
+        if not hmac.compare_digest(str(admin_code), NSRC_ADMIN_CODE):
+            return jsonify({"error": "Invalid CSU-NSRC access code."}), 403
+
     db = get_db()
     cur = db.cursor()
 
-    # Only college accounts can self-register; CSU-NSRC admin accounts are created by hand.
-    cur.execute("SELECT college_id FROM colleges WHERE UPPER(account_handle) = %s", (entity,))
-    college = cur.fetchone()
-    if not college:
-        db.close()
-        return jsonify({"error": "Select a valid office or college."}), 400
+    college_id = None
+    if not is_admin:
+        cur.execute("SELECT college_id FROM colleges WHERE UPPER(account_handle) = %s", (entity,))
+        college = cur.fetchone()
+        if not college:
+            db.close()
+            return jsonify({"error": "Select a valid office or college."}), 400
+        college_id = college["college_id"]
 
     cur.execute("SELECT 1 AS x FROM users WHERE UPPER(username) = UPPER(%s)", (username,))
     if cur.fetchone():
@@ -402,9 +423,14 @@ def register():
 
     try:
         cur.execute("""
-            INSERT INTO users (username, full_name, email, password_hash, role, college_id, account_status)
-            VALUES (%s, %s, %s, %s, 'COLLEGE_FOCAL', %s, 'Active')
-        """, (username, full_name, email, generate_password_hash(password), college["college_id"]))
+            INSERT INTO users (username, full_name, email, password_hash, role, college_id, account_status, nsrc_unit)
+            VALUES (%s, %s, %s, %s, %s, %s, 'Active', %s)
+        """, (
+            username, full_name, email, generate_password_hash(password),
+            "CSU_NSRC_ADMIN" if is_admin else "COLLEGE_FOCAL",
+            college_id,
+            unit if is_admin else None,
+        ))
         db.commit()
     except pg.DatabaseError:
         db.close()

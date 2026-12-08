@@ -1299,11 +1299,11 @@ function exportAftermathReport(incidentId) {
   const loginForm = $("loginForm");
   const registerForm = $("registerForm");
 
-  // Reuse the office list from the sign-in dropdown (CSU-NSRC admin accounts can't self-register)
+  // Reuse the office list from the sign-in dropdown (includes CSU-NSRC)
   $("regEntity").innerHTML =
     '<option value="" disabled selected>-- Select Office or College --</option>' +
     Array.from($("loginUsername").options)
-      .filter((o) => o.value && o.value !== "CSU-NSRC")
+      .filter((o) => o.value)
       .map((o) => `<option value="${o.value}">${o.textContent}</option>`)
       .join("");
 
@@ -1311,6 +1311,10 @@ function exportAftermathReport(incidentId) {
     loginForm.classList.toggle("hidden", which !== "login");
     registerForm.classList.toggle("hidden", which !== "register");
   }
+  // CSU-NSRC accounts need an office (ERT / Student Engagement and Linkages) and an access code
+  $("regEntity").addEventListener("change", () => {
+    $("regNsrcExtra").classList.toggle("hidden", $("regEntity").value !== "CSU-NSRC");
+  });
   $("showRegisterBtn").onclick = () => showAuthForm("register");
   $("showLoginBtn").onclick = () => showAuthForm("login");
 
@@ -1325,8 +1329,14 @@ function exportAftermathReport(incidentId) {
       entity: $("regEntity").value,
       username: $("regUsername").value.trim(),
       email: $("regEmail").value.trim(),
-      password: $("regPassword").value
+      password: $("regPassword").value,
+      unit: $("regUnit").value,
+      admin_code: $("regAdminCode").value
     };
+    if (data.entity === "CSU-NSRC") {
+      if (!data.unit) return fail("Select your office within CSU-NSRC.");
+      if (!data.admin_code) return fail("Enter the CSU-NSRC access code.");
+    }
     if (data.username.length < 4) return fail("Username must be at least 4 characters.");
     if (data.password.length < 8) return fail("Password must be at least 8 characters.");
     if (data.password !== $("regPassword2").value) return fail("Passwords don't match.");
@@ -1342,6 +1352,7 @@ function exportAftermathReport(incidentId) {
       const body = await res.json().catch(() => ({}));
       if (!res.ok) return fail(body.error || body.message || "Could not create the account. Try again.");
       registerForm.reset();
+      $("regNsrcExtra").classList.add("hidden");
       showAuthForm("login");
       const ok = $("loginSuccess");
       ok.textContent = body.message || "Account created. Sign in with your new username.";
