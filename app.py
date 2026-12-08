@@ -1,6 +1,7 @@
 import csv
 import io
 import os
+import re
 from functools import wraps
 from urllib.parse import urlparse, unquote
 from flask import Flask, jsonify, render_template, request, Response, session
@@ -219,6 +220,11 @@ def init_db():
         """,
     ]
 
+    schema_statements += [
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT DEFAULT 'Active';",
+    ]
+
     for stmt in schema_statements:
         cur.execute(stmt)
 
@@ -310,25 +316,40 @@ def get_session():
     })
 
 
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{4,30}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
 @app.route("/api/login", methods=["POST"])
 def login():
     data = request.json or {}
-    username = data.get("username", "").strip().upper()
-    password = data.get("password", "")
+    office = (data.get("username") or "").strip().upper()          # office/college dropdown
+    account = (data.get("account_username") or "").strip()         # personal username
+    password = data.get("password") or ""
+    lookup = (account or office).upper()                           # old clients send only the office
 
     db = get_db()
     cur = db.cursor()
     cur.execute("""
-        SELECT u.*, c.college_code, c.college_name
+        SELECT u.*, c.college_code, c.college_name, c.account_handle
         FROM users u
         LEFT JOIN colleges c ON u.college_id = c.college_id
         WHERE UPPER(u.username) = %s
-    """, (username,))
+    """, (lookup,))
     user = cur.fetchone()
     db.close()
 
+    bad = (jsonify({"error": "Invalid office, username, or password."}), 401)
     if not user or not check_password_hash(user["password_hash"], password):
-        return jsonify({"error": "Invalid office selection or password."}), 401
+        return bad
+
+    # The chosen office must match the account's own office
+    expected_office = "CSU-NSRC" if user["role"] == "CSU_NSRC_ADMIN" else (user.get("account_handle") or "")
+    if office != expected_office.upper():
+        return bad
+
+    if (user.get("account_status") or "Active") != "Active":
+        return jsonify({"error": "This account is not active. Please contact CSU NSRC."}), 403
 
     session["user_id"] = user["user_id"]
     session["username"] = user["username"]
@@ -339,6 +360,57 @@ def login():
     session["college_name"] = user["college_name"]
 
     return jsonify({"message": "Logged in successfully."})
+
+
+@app.route("/api/register", methods=["POST"])
+def register():
+    data = request.json or {}
+    full_name = (data.get("full_name") or "").strip()
+    entity = (data.get("entity") or "").strip().upper()
+    username = (data.get("username") or "").strip()
+    email = (data.get("email") or "").strip()
+    password = data.get("password") or ""
+
+    if not full_name or not entity or not username or not email or not password:
+        return jsonify({"error": "Please fill in every field."}), 400
+    if not USERNAME_RE.match(username):
+        return jsonify({"error": "Username must be 4-30 characters: letters, numbers, dot, dash or underscore."}), 400
+    if not EMAIL_RE.match(email):
+        return jsonify({"error": "Enter a valid email address."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
+
+    db = get_db()
+    cur = db.cursor()
+
+    # Only college accounts can self-register; CSU-NSRC admin accounts are created by hand.
+    cur.execute("SELECT college_id FROM colleges WHERE UPPER(account_handle) = %s", (entity,))
+    college = cur.fetchone()
+    if not college:
+        db.close()
+        return jsonify({"error": "Select a valid office or college."}), 400
+
+    cur.execute("SELECT 1 AS x FROM users WHERE UPPER(username) = UPPER(%s)", (username,))
+    if cur.fetchone():
+        db.close()
+        return jsonify({"error": "That username is already taken."}), 409
+
+    cur.execute("SELECT 1 AS x FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
+    if cur.fetchone():
+        db.close()
+        return jsonify({"error": "An account with that email already exists."}), 409
+
+    try:
+        cur.execute("""
+            INSERT INTO users (username, full_name, email, password_hash, role, college_id, account_status)
+            VALUES (%s, %s, %s, %s, 'COLLEGE_FOCAL', %s, 'Active')
+        """, (username, full_name, email, generate_password_hash(password), college["college_id"]))
+        db.commit()
+    except pg.DatabaseError:
+        db.close()
+        return jsonify({"error": "That username or email is already registered."}), 409
+    db.close()
+    return jsonify({"message": "Account created. Sign in with your new username."}), 201
 
 
 @app.route("/api/logout", methods=["POST"])

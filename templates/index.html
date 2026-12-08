@@ -4,20 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=8" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
 
 
-  <!-- LOGIN VIEW -->
+    <!-- LOGIN VIEW -->
   <div id="loginScreen" class="login-wrapper">
     <div class="login-card">
       <div class="brand-badge">CARAGA STATE UNIVERSITY</div>
       <h1>CSU NSRC Tracking System</h1>
       <p class="subtitle">Centralized Incident Intake, Action Monitoring &amp; External Donation Coordination</p>
 
-
+      <!-- SIGN IN -->
       <form id="loginForm">
         <label for="loginUsername">Office / College Entity</label>
         <select id="loginUsername" required>
@@ -32,17 +32,46 @@
           <option value="CSU-COFES">CSU-COFES — College of Forestry and Environmental Sciences</option>
         </select>
 
+        <label for="loginAccountUsername">Username</label>
+        <input type="text" id="loginAccountUsername" placeholder="Enter username" autocomplete="username" required />
 
         <label for="loginPassword">Password</label>
-        <input type="password" id="loginPassword" placeholder="Enter password" required />
-
+        <input type="password" id="loginPassword" placeholder="Enter password" autocomplete="current-password" required />
 
         <div id="loginError" class="error-box hidden"></div>
+        <div id="loginSuccess" class="success-box hidden"></div>
         <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Sign In to Office Portal</button>
+
+        <p class="auth-switch">No account yet? <button type="button" class="link-btn" id="showRegisterBtn">Create an account</button></p>
+      </form>
+
+      <!-- CREATE ACCOUNT -->
+      <form id="registerForm" class="hidden">
+        <label for="regFullName">Full Name</label>
+        <input type="text" id="regFullName" placeholder="Last Name, First Name M.I." autocomplete="name" required />
+
+        <label for="regEntity">Office / College Entity</label>
+        <select id="regEntity" required></select>
+
+        <label for="regUsername">Username</label>
+        <input type="text" id="regUsername" placeholder="Choose a username (min. 4 characters)" minlength="4" autocomplete="username" required />
+
+        <label for="regEmail">Email</label>
+        <input type="email" id="regEmail" placeholder="name@carsu.edu.ph" autocomplete="email" required />
+
+        <label for="regPassword">Password</label>
+        <input type="password" id="regPassword" placeholder="At least 8 characters" minlength="8" autocomplete="new-password" required />
+
+        <label for="regPassword2">Confirm Password</label>
+        <input type="password" id="regPassword2" placeholder="Repeat password" autocomplete="new-password" required />
+
+        <div id="registerError" class="error-box hidden"></div>
+        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Create Account</button>
+
+        <p class="auth-switch">Already have an account? <button type="button" class="link-btn" id="showLoginBtn">Sign in</button></p>
       </form>
     </div>
   </div>
-
 
   <!-- ===================================================================== -->
   <!-- PORTAL A: CSU NSRC CENTRAL ADMIN (WITH FULL MENU BAR & COLLEGE VIEWS) -->
@@ -960,7 +989,7 @@
   </div>
 
 
-  <script src="/static/js/app.js?v=6"></script>
+  <script src="/static/js/app.js?v=7"></script>
 </body>
 </html>
 

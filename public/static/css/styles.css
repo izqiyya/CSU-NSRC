@@ -564,3 +564,8 @@ input:disabled { background: #eef2f0; color: var(--muted); cursor: not-allowed; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Login: create-account switch ---------- */
+.auth-switch { margin: 1rem 0 0; text-align: center; font-size: 0.9rem; color: #5b665f; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: #14502d; text-decoration: underline; cursor: pointer; }
+.link-btn:focus-visible { outline: 2px solid #14502d; outline-offset: 2px; }
