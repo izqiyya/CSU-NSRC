@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=9" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -40,7 +40,7 @@
 
         <div id="loginError" class="error-box hidden"></div>
         <div id="loginSuccess" class="success-box hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Log In</button>
+        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Sign In to Office Portal</button>
 
         <p class="auth-switch">No account yet? <button type="button" class="link-btn" id="showRegisterBtn">Create an account</button></p>
       </form>
@@ -105,8 +105,19 @@
           <select id="adminIncidentSelect"></select>
           <span id="adminIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
-        <button class="btn btn-ghost" onclick="openAccountModal()">My Account</button>
-        <button class="btn btn-ghost" onclick="logout()">Sign Out</button>
+        <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
+        <div class="account-menu">
+          <button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu" onclick="toggleAccountMenu(event)"><span class="avatar-initial">?</span></button>
+          <div class="account-dropdown hidden" role="menu">
+            <div class="acc-card">
+              <div class="avatar-lg"><span class="avatar-initial">?</span></div>
+              <strong class="acc-name"></strong>
+              <span class="acc-sub"></span>
+            </div>
+            <button type="button" role="menuitem" class="acc-item" onclick="openAccountModal()">Manage account</button>
+            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Sign out</button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -512,8 +523,19 @@
           <select id="colIncidentSelect"></select>
           <span id="colIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
-        <button class="btn btn-ghost" onclick="openAccountModal()">My Account</button>
-        <button class="btn btn-ghost" onclick="logout()">Log Out</button>
+        <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
+        <div class="account-menu">
+          <button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu" onclick="toggleAccountMenu(event)"><span class="avatar-initial">?</span></button>
+          <div class="account-dropdown hidden" role="menu">
+            <div class="acc-card">
+              <div class="avatar-lg"><span class="avatar-initial">?</span></div>
+              <strong class="acc-name"></strong>
+              <span class="acc-sub"></span>
+            </div>
+            <button type="button" role="menuitem" class="acc-item" onclick="openAccountModal()">Manage account</button>
+            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Sign out</button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -1003,6 +1025,31 @@
   </div>
 
 
+  <!-- MODAL: PRIVATE MESSAGES -->
+  <div id="modalMessages" class="modal hidden">
+    <div class="modal-content modal-lg">
+      <div class="modal-header">
+        <h3 id="msgTitle">Messages</h3>
+        <button class="close-btn" onclick="closeModal('modalMessages')">&times;</button>
+      </div>
+      <div id="msgLayout" class="msg-layout">
+        <aside id="msgThreadList" class="msg-threads hidden">
+          <input type="text" id="msgSearch" placeholder="Search college or username..." />
+          <div id="msgThreads"></div>
+        </aside>
+        <section class="msg-pane">
+          <div id="msgHeader" class="msg-header">Private conversation with CSU NSRC</div>
+          <div id="msgList" class="msg-list" aria-live="polite"></div>
+          <form id="msgForm" class="msg-form">
+            <textarea id="msgInput" rows="2" maxlength="2000" placeholder="Write a private message... (Enter to send, Shift+Enter for a new line)"></textarea>
+            <button type="submit" class="btn btn-primary" id="msgSend">Send</button>
+          </form>
+          <div id="msgError" class="error-box hidden"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: MY ACCOUNT (change username / password) -->
   <div id="modalAccount" class="modal hidden">
     <div class="modal-content">
@@ -1040,7 +1087,7 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=9"></script>
+  <script src="/static/js/app.js?v=10"></script>
 </body>
 </html>
 

@@ -229,6 +229,17 @@ def init_db():
     schema_statements += [
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS nsrc_unit TEXT;",
+        """
+        CREATE TABLE IF NOT EXISTS messages (
+            message_id SERIAL PRIMARY KEY,
+            thread_user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            sender_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            body TEXT NOT NULL,
+            is_read BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_user_id, message_id);",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT DEFAULT 'Active';",
     ]
 
@@ -503,6 +514,133 @@ def change_password():
     db.commit()
     db.close()
     return jsonify({"message": "Password updated."})
+
+
+# --- Private messaging: one private thread per college account, shared with the CSU NSRC admins ---
+def _is_admin():
+    return session.get("role") == "CSU_NSRC_ADMIN"
+
+
+@app.route("/api/messages/unread", methods=["GET"])
+@login_required
+def messages_unread():
+    me = session["user_id"]
+    db = get_db()
+    cur = db.cursor()
+    if _is_admin():
+        cur.execute("SELECT COUNT(*) AS n FROM messages WHERE sender_id = thread_user_id AND is_read = FALSE")
+    else:
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM messages WHERE thread_user_id = %s AND sender_id <> %s AND is_read = FALSE",
+            (me, me),
+        )
+    n = cur.fetchone()["n"]
+    db.close()
+    return jsonify({"unread": int(n)})
+
+
+@app.route("/api/messages/threads", methods=["GET"])
+@login_required
+@admin_required
+def message_threads():
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("""
+        SELECT u.user_id, u.username, u.full_name, c.college_code,
+               (SELECT m.body FROM messages m WHERE m.thread_user_id = u.user_id
+                ORDER BY m.message_id DESC LIMIT 1) AS last_body,
+               (SELECT m.created_at FROM messages m WHERE m.thread_user_id = u.user_id
+                ORDER BY m.message_id DESC LIMIT 1) AS last_at,
+               (SELECT COUNT(*) FROM messages m WHERE m.thread_user_id = u.user_id
+                AND m.sender_id = u.user_id AND m.is_read = FALSE) AS unread
+        FROM users u
+        LEFT JOIN colleges c ON u.college_id = c.college_id
+        WHERE u.role = 'COLLEGE_FOCAL'
+        ORDER BY last_at DESC NULLS LAST, u.username
+    """)
+    threads = cur.fetchall()
+    db.close()
+    return jsonify(threads)
+
+
+@app.route("/api/messages", methods=["GET"])
+@login_required
+def get_messages():
+    me = session["user_id"]
+    if _is_admin():
+        try:
+            thread_id = int(request.args.get("with", ""))
+        except ValueError:
+            return jsonify({"error": "Choose a conversation."}), 400
+    else:
+        thread_id = me  # college accounts can only ever open their own thread
+
+    db = get_db()
+    cur = db.cursor()
+    if _is_admin():
+        cur.execute("SELECT 1 AS x FROM users WHERE user_id = %s AND role = 'COLLEGE_FOCAL'", (thread_id,))
+        if not cur.fetchone():
+            db.close()
+            return jsonify({"error": "Conversation not found."}), 404
+        cur.execute(
+            "UPDATE messages SET is_read = TRUE WHERE thread_user_id = %s AND sender_id = %s AND is_read = FALSE",
+            (thread_id, thread_id),
+        )
+    else:
+        cur.execute(
+            "UPDATE messages SET is_read = TRUE WHERE thread_user_id = %s AND sender_id <> %s AND is_read = FALSE",
+            (thread_id, me),
+        )
+    db.commit()
+
+    cur.execute("""
+        SELECT m.message_id, m.sender_id, m.body, m.created_at, u.username, u.full_name, u.role
+        FROM messages m
+        JOIN users u ON m.sender_id = u.user_id
+        WHERE m.thread_user_id = %s
+        ORDER BY m.message_id DESC
+        LIMIT 200
+    """, (thread_id,))
+    rows = cur.fetchall()
+    db.close()
+    rows.reverse()
+    return jsonify(rows)
+
+
+@app.route("/api/messages", methods=["POST"])
+@login_required
+def send_message():
+    data = request.json or {}
+    body = (data.get("body") or "").strip()
+    if not body:
+        return jsonify({"error": "Type a message first."}), 400
+    if len(body) > 2000:
+        return jsonify({"error": "Message is too long (2000 characters max)."}), 400
+
+    me = session["user_id"]
+    if _is_admin():
+        try:
+            thread_id = int(data.get("to_user_id"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Choose who to message."}), 400
+    else:
+        thread_id = me
+
+    db = get_db()
+    cur = db.cursor()
+    if _is_admin():
+        cur.execute("SELECT 1 AS x FROM users WHERE user_id = %s AND role = 'COLLEGE_FOCAL'", (thread_id,))
+        if not cur.fetchone():
+            db.close()
+            return jsonify({"error": "Recipient not found."}), 404
+    cur.execute(
+        "INSERT INTO messages (thread_user_id, sender_id, body) VALUES (%s, %s, %s) RETURNING message_id",
+        (thread_id, me, body),
+    )
+    message_id = cur.fetchone()["message_id"]
+    db.commit()
+    db.close()
+    return jsonify({"message": "Sent.", "message_id": message_id}), 201
 
 
 @app.route("/api/logout", methods=["POST"])

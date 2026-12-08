@@ -68,6 +68,7 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
 
 async function logout() {
   clearInterval(pollTimer);
+  if (window.stopMessagePolling) window.stopMessagePolling();
   await fetch("/api/logout", { method: "POST" });
   currentUser = null;
   checkSession();
@@ -95,6 +96,7 @@ async function showApp() {
   await loadIncidents();
   clearInterval(pollTimer);
   pollTimer = setInterval(refreshDashboard, 15000);
+  if (window.initAccountUi) window.initAccountUi();
 }
 
 
@@ -1412,6 +1414,7 @@ function exportAftermathReport(incidentId) {
 
     currentUser.username = body.username;
     $("accCurrentUsername").textContent = body.username;
+    if (window.renderAccountChip) window.renderAccountChip();
     if (currentUser.role !== "CSU_NSRC_ADMIN") {
       $("colPortalTitle").textContent = `${currentUser.username} — ${currentUser.college_code}`;
     }
@@ -1434,6 +1437,191 @@ function exportAftermathReport(incidentId) {
     if (!ok) return say("accPasswordMsg", body.error || "Could not change password.", false);
     $("changePasswordForm").reset();
     say("accPasswordMsg", "Password updated.", true);
+  });
+})();
+
+
+// --- Google-style account menu + private messaging ---
+(function setupAccountMenuAndMessaging() {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const isAdmin = () => currentUser && currentUser.role === "CSU_NSRC_ADMIN";
+  const modalOpen = () => !$("modalMessages").classList.contains("hidden");
+  let msgTimer = null;
+  let activeThreadId = null;
+  let threads = [];
+  let lastCount = -1;
+
+  // ---- account chip (avatar + dropdown card) ----
+  window.renderAccountChip = function () {
+    if (!currentUser) return;
+    const name = currentUser.full_name || currentUser.username;
+    const initial = (name.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase();
+    const sub = isAdmin() ? `CSU NSRC · ${currentUser.username}` : `${currentUser.college_code} · ${currentUser.username}`;
+    document.querySelectorAll(".avatar-initial").forEach((el) => (el.textContent = initial));
+    document.querySelectorAll(".acc-name").forEach((el) => (el.textContent = name));
+    document.querySelectorAll(".acc-sub").forEach((el) => (el.textContent = sub));
+  };
+
+  function closeAccountMenus() {
+    document.querySelectorAll(".account-dropdown").forEach((d) => d.classList.add("hidden"));
+    document.querySelectorAll(".avatar-btn").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  }
+  window.toggleAccountMenu = function (e) {
+    e.stopPropagation();
+    const btn = e.currentTarget;
+    const menu = btn.parentElement.querySelector(".account-dropdown");
+    const wasHidden = menu.classList.contains("hidden");
+    closeAccountMenus();
+    if (wasHidden) {
+      menu.classList.remove("hidden");
+      btn.setAttribute("aria-expanded", "true");
+    }
+  };
+  document.addEventListener("click", (e) => { if (!e.target.closest(".account-dropdown")) closeAccountMenus(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAccountMenus(); });
+
+  // ---- unread badge + polling ----
+  async function refreshUnread() {
+    try {
+      const res = await fetch("/api/messages/unread");
+      if (!res.ok) return;
+      const { unread } = await res.json();
+      document.querySelectorAll(".msg-badge").forEach((b) => {
+        b.textContent = unread > 99 ? "99+" : unread;
+        b.classList.toggle("hidden", !unread);
+      });
+    } catch (_) {}
+  }
+
+  window.initAccountUi = function () {
+    window.renderAccountChip();
+    refreshUnread();
+    clearInterval(msgTimer);
+    msgTimer = setInterval(async () => {
+      if (modalOpen()) {
+        if (isAdmin()) await loadThreads();
+        await loadThread(false);
+      }
+      refreshUnread();
+    }, 10000);
+  };
+  window.stopMessagePolling = function () {
+    clearInterval(msgTimer);
+    closeAccountMenus();
+    closeModal("modalMessages");
+  };
+
+  // ---- conversation list (admin) ----
+  function renderThreads() {
+    const q = $("msgSearch").value.trim().toLowerCase();
+    const list = threads.filter((t) => `${t.college_code} ${t.username} ${t.full_name}`.toLowerCase().includes(q));
+    $("msgThreads").innerHTML = list.length
+      ? list.map((t) => `
+        <button type="button" class="msg-thread-item ${t.user_id === activeThreadId ? "active" : ""}" data-uid="${t.user_id}">
+          <span class="msg-thread-top"><strong>${esc(t.college_code || "")} · ${esc(t.username)}</strong>${t.unread ? `<span class="msg-count">${t.unread}</span>` : ""}</span>
+          <span class="msg-thread-snippet">${t.last_body ? esc(t.last_body) : "No messages yet"}</span>
+        </button>`).join("")
+      : `<p class="text-sm text-muted">No matching accounts.</p>`;
+  }
+  async function loadThreads() {
+    const res = await fetch("/api/messages/threads");
+    if (!res.ok) return;
+    threads = await res.json();
+    renderThreads();
+  }
+  $("msgSearch").addEventListener("input", renderThreads);
+  $("msgThreads").addEventListener("click", (e) => {
+    const item = e.target.closest(".msg-thread-item");
+    if (!item) return;
+    activeThreadId = Number(item.dataset.uid);
+    const t = threads.find((x) => x.user_id === activeThreadId);
+    $("msgHeader").textContent = t ? `${t.college_code} · ${t.full_name} (${t.username})` : "Conversation";
+    lastCount = -1;
+    renderThreads();
+    loadThread(true);
+  });
+
+  // ---- messages in the open conversation ----
+  async function loadThread(forceScroll) {
+    const list = $("msgList");
+    if (isAdmin() && !activeThreadId) {
+      list.innerHTML = `<p class="msg-empty">Select a college account to start a private conversation.</p>`;
+      $("msgInput").disabled = true;
+      $("msgSend").disabled = true;
+      return;
+    }
+    $("msgInput").disabled = false;
+    $("msgSend").disabled = false;
+    const res = await fetch(isAdmin() ? `/api/messages?with=${activeThreadId}` : "/api/messages");
+    if (!res.ok) return;
+    const msgs = await res.json();
+    if (msgs.length === lastCount && !forceScroll) return;   // nothing new: don't redraw
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    list.innerHTML = msgs.length
+      ? msgs.map((m) => {
+          const mine = m.sender_id === currentUser.user_id;
+          const who = m.role === "CSU_NSRC_ADMIN" ? `CSU NSRC · ${esc(m.username)}` : esc(m.username);
+          const when = new Date(m.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+          return `<div class="msg-bubble ${mine ? "mine" : ""}">${esc(m.body)}<span class="msg-meta">${mine ? "You" : who} · ${esc(when)}</span></div>`;
+        }).join("")
+      : `<p class="msg-empty">No messages yet. ${isAdmin() ? "Send the first one below." : "Write to CSU NSRC below. Only you and the CSU NSRC admins can see this."}</p>`;
+    if (msgs.length !== lastCount && (nearBottom || forceScroll || lastCount === -1)) list.scrollTop = list.scrollHeight;
+    lastCount = msgs.length;
+    refreshUnread();
+    if (isAdmin()) loadThreads();
+  }
+
+  window.openMessagesModal = async function () {
+    closeAccountMenus();
+    const admin = isAdmin();
+    $("msgThreadList").classList.toggle("hidden", !admin);
+    $("msgLayout").classList.toggle("msg-admin", admin);
+    $("msgTitle").textContent = admin ? "Messages from Colleges" : "Message CSU NSRC";
+    $("msgHeader").textContent = admin ? "Select a conversation" : "Private conversation with CSU NSRC";
+    $("msgError").classList.add("hidden");
+    $("msgSearch").value = "";
+    activeThreadId = null;
+    lastCount = -1;
+    openModal("modalMessages");
+    if (admin) await loadThreads();
+    await loadThread(true);
+    $("msgInput").focus();
+  };
+
+  // ---- sending ----
+  async function sendMessage() {
+    const input = $("msgInput");
+    const body = input.value.trim();
+    const err = $("msgError");
+    err.classList.add("hidden");
+    if (!body) return;
+    $("msgSend").disabled = true;
+    try {
+      const res = await fetch("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body, to_user_id: isAdmin() ? activeThreadId : undefined })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        err.textContent = data.error || "Could not send the message.";
+        err.classList.remove("hidden");
+        return;
+      }
+      input.value = "";
+      await loadThread(true);
+    } catch (_) {
+      err.textContent = "Network error. Please try again.";
+      err.classList.remove("hidden");
+    } finally {
+      $("msgSend").disabled = false;
+      input.focus();
+    }
+  }
+  $("msgForm").addEventListener("submit", (e) => { e.preventDefault(); sendMessage(); });
+  $("msgInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   });
 })();
 
