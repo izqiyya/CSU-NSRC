@@ -657,23 +657,42 @@ th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { colo
 @media (max-width: 700px) { .rpt .rpt-kpis { grid-template-columns: repeat(2, 1fr); } }
 
 
-/* ---------- Inventory calendar ---------- */
-.cal-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
-.cal-head h3 { margin: 0; font-size: 1.05rem; }
-.cal-nav { display: flex; gap: 0.4rem; }
-.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.cal-dow { text-align: center; font-size: 0.75rem; font-weight: 700; color: var(--muted); padding: 0.3rem 0; }
-.cal-day { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 76px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; color: var(--text); text-align: left; cursor: pointer; }
-.cal-day:hover { background: var(--csu-green-soft); }
-.cal-day:focus-visible { outline: 2px solid var(--csu-green); outline-offset: 1px; }
-.cal-day.muted { opacity: 0.45; }
-.cal-day.today { border-color: var(--csu-green); border-width: 2px; }
-.cal-day.sel { background: var(--csu-green-soft); box-shadow: inset 0 0 0 2px var(--csu-green); }
-.cal-num { font-size: 0.85rem; font-weight: 600; }
-.cal-pill { font-size: 0.72rem; font-weight: 600; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
-.cal-in { background: #dcfce7; color: #166534; }
-.cal-out { background: #fef3c7; color: #92400e; }
-.cal-legend { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-top: 0.6rem; font-size: 0.8rem; color: var(--muted); }
-.cal-detail { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
-.cal-detail h4 { margin: 0 0 0.5rem; font-size: 0.95rem; }
-@media (max-width: 700px) { .cal-day { min-height: 56px; padding: 4px; } .cal-pill { font-size: 0.65rem; padding: 0 4px; } }
+/* ---------- Stock by Item: Dropdown Expiration Calendar & Warnings ---------- */
+.badge-expiring { background: #fef3c7; color: #92400e; }
+.badge-expired { background: #fee2e2; color: #991b1b; }
+
+.exp-dropdown-wrap { position: relative; display: inline-block; }
+.exp-trigger {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  padding: 0.28rem 0.6rem; border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm); background: var(--surface);
+  font: inherit; font-size: 0.82rem; font-weight: 600; color: var(--text); cursor: pointer;
+}
+.exp-trigger:hover { border-color: var(--csu-green); background: var(--surface-alt); }
+.exp-trigger.is-expired { border-color: #dc2626; background: #fef2f2; color: #991b1b; }
+.exp-trigger.is-expiring { border-color: #d97706; background: #fffbeb; color: #92400e; }
+
+.exp-popover {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 45;
+  width: 265px; background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow-md); padding: 0.75rem;
+}
+.exp-pop-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem; }
+.exp-pop-head strong { font-size: 0.85rem; }
+.exp-pop-nav { display: flex; gap: 0.25rem; }
+.exp-pop-nav button {
+  border: 1px solid var(--border); background: var(--surface-alt); border-radius: 4px;
+  padding: 0.1rem 0.45rem; font-size: 0.8rem; cursor: pointer;
+}
+.exp-mini-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.exp-mini-dow { font-size: 0.68rem; font-weight: 700; color: var(--muted); padding-bottom: 2px; }
+.exp-mini-day {
+  border: 0; background: transparent; border-radius: 4px; padding: 4px 0;
+  font-size: 0.76rem; cursor: pointer; color: var(--text);
+}
+.exp-mini-day:hover { background: var(--csu-green-soft); }
+.exp-mini-day.muted { opacity: 0.35; }
+.exp-mini-day.today { outline: 1px solid var(--csu-green); font-weight: 700; }
+.exp-mini-day.exp-target { background: #dc2626; color: #fff; font-weight: 700; }
+.exp-mini-day.exp-target.soon { background: #d97706; color: #fff; }
+.exp-pop-foot { margin-top: 0.55rem; padding-top: 0.45rem; border-top: 1px solid var(--border); font-size: 0.76rem; }

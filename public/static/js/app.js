@@ -1629,15 +1629,18 @@ function exportAftermathReport(incidentId) {
 })();
 
 
-// --- College portal: relief goods inventory (stock + dates received / released, sortable) ---
+// --- College portal: relief goods inventory (stock + dropdown expiration calendar + warnings) ---
 (function setupCollegeInventory() {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const WARN_DAYS = 14; // Alert threshold: 14 days before expiration
+
   const COLS = {
     stock: [
       { key: "item_name", label: "Relief Item", type: "text" },
       { key: "category", label: "Category", type: "text" },
       { key: "quantity_on_hand", label: "Stock on Hand", type: "num" },
+      { key: "expiration_date", label: "Expiration Calendar", type: "date" },
       { key: "total_received", label: "Total Received", type: "num" },
       { key: "total_released", label: "Total Released", type: "num" },
       { key: "last_received_at", label: "Last Received", type: "date" },
@@ -1654,13 +1657,101 @@ function exportAftermathReport(incidentId) {
   };
   const sortState = { stock: { key: "item_name", dir: "asc" }, log: { key: "logged_at", dir: "desc" } };
   let tab = "stock";
+  let openCalItemId = null;
+  let calViewDate = new Date();
 
   const fmtDate = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
+  const toYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  function getExpiryStatus(expStr) {
+    if (!expStr) return { state: "none", days: null, label: "Set Date" };
+    const [y, m, d] = expStr.split("-").map(Number);
+    const exp = new Date(y, m - 1, d);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = Math.round((exp - today) / 86400000);
+    const shortDate = exp.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+
+    if (diffDays < 0) return { state: "expired", days: diffDays, label: shortDate };
+    if (diffDays <= WARN_DAYS) return { state: "expiring", days: diffDays, label: shortDate };
+    return { state: "ok", days: diffDays, label: shortDate };
+  }
+
+  function renderExpiryAlerts() {
+    const alertBox = $("invExpiryAlert");
+    if (!alertBox) return;
+    if (tab !== "stock") {
+      alertBox.classList.add("hidden");
+      return;
+    }
+    const alerts = [];
+    dashboardData.inventory.forEach((item) => {
+      const st = getExpiryStatus(item.expiration_date);
+      if (st.state === "expired") {
+        alerts.push(`<strong>EXPIRED:</strong> ${esc(item.item_name)} expired on ${st.label} (${Math.abs(st.days)} day(s) ago).`);
+      } else if (st.state === "expiring") {
+        const when = st.days === 0 ? "today" : `in ${st.days} day(s) (${st.label})`;
+        alerts.push(`<strong>EXPIRING SOON:</strong> ${esc(item.item_name)} expires ${when}.`);
+      }
+    });
+
+    if (alerts.length === 0) {
+      alertBox.classList.add("hidden");
+    } else {
+      alertBox.innerHTML = alerts.join("<br>");
+      alertBox.classList.remove("hidden");
+    }
+  }
+
+  function buildMiniCalendarHtml(item) {
+    const y = calViewDate.getFullYear();
+    const mo = calViewDate.getMonth();
+    const firstDay = new Date(y, mo, 1).getDay();
+    const daysInMonth = new Date(y, mo + 1, 0).getDate();
+    const todayStr = toYMD(new Date());
+    const st = getExpiryStatus(item.expiration_date);
+
+    let cells = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+      .map((d) => `<div class="exp-mini-dow">${d}</div>`)
+      .join("");
+
+    const totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
+    for (let i = 0; i < totalCells; i++) {
+      const d = new Date(y, mo, 1 - firstDay + i);
+      const ymd = toYMD(d);
+      const isTarget = item.expiration_date === ymd;
+      const cls = [
+        "exp-mini-day",
+        d.getMonth() !== mo ? "muted" : "",
+        ymd === todayStr ? "today" : "",
+        isTarget ? `exp-target ${st.state === "expiring" ? "soon" : ""}` : ""
+      ].filter(Boolean).join(" ");
+      cells += `<button type="button" class="${cls}" data-pick-exp="${ymd}" data-item-id="${item.item_id}">${d.getDate()}</button>`;
+    }
+
+    let statusNote = "Click any date to set expiration.";
+    if (st.state === "expired") statusNote = `<span class="text-amber" style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>`;
+    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires in ${st.days} day(s)</span>`;
+    else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)`;
+
+    return `
+      <div class="exp-popover" onclick="event.stopPropagation()">
+        <div class="exp-pop-head">
+          <strong>${calViewDate.toLocaleDateString([], { month: "short", year: "numeric" })}</strong>
+          <div class="exp-pop-nav">
+            <button type="button" data-exp-nav="-1">&lsaquo;</button>
+            <button type="button" data-exp-nav="1">&rsaquo;</button>
+          </div>
+        </div>
+        <div class="exp-mini-grid">${cells}</div>
+        <div class="exp-pop-foot">${statusNote}</div>
+      </div>`;
+  }
 
   function compare(type, a, b, dir) {
     const empty = (v) => v === null || v === undefined || v === "";
     if (empty(a) && empty(b)) return 0;
-    if (empty(a)) return 1;            // blanks always last
+    if (empty(a)) return 1;
     if (empty(b)) return -1;
     let r;
     if (type === "num") r = Number(a) - Number(b);
@@ -1672,8 +1763,7 @@ function exportAftermathReport(incidentId) {
   function rowsForTab() {
     const q = $("invSearch").value.trim().toLowerCase();
     if (tab === "stock") {
-      return dashboardData.inventory
-        .filter((i) => `${i.item_name} ${i.category}`.toLowerCase().includes(q));
+      return dashboardData.inventory.filter((i) => `${i.item_name} ${i.category}`.toLowerCase().includes(q));
     }
     const typeFilter = $("invTypeFilter").value;
     return dashboardData.transactions
@@ -1687,17 +1777,7 @@ function exportAftermathReport(incidentId) {
   }
 
   function renderInventory() {
-    const wrap = $("invHead").closest(".table-responsive");
-    const filters = document.querySelector("#collegeInventoryCard .inv-filters");
-    const isCal = tab === "calendar";
-    wrap.classList.toggle("hidden", isCal);
-    filters.classList.toggle("hidden", isCal);
-    $("invCalendar").classList.toggle("hidden", !isCal);
-    if (isCal) {
-      $("invNote").textContent = "Days with relief goods received (in) or released (out). Select a day to see the details.";
-      renderCalendar();
-      return;
-    }
+    renderExpiryAlerts();
     const cols = COLS[tab], st = sortState[tab];
     const colDef = cols.find((c) => c.key === st.key);
     const rows = rowsForTab().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
@@ -1713,20 +1793,39 @@ function exportAftermathReport(incidentId) {
     $("invCount").textContent = `Showing ${rows.length} of ${total}`;
     $("invTypeFilter").classList.toggle("hidden", tab !== "log");
     $("invNote").textContent = tab === "stock"
-      ? "Stock on hand with the dates goods were received and released. Click a column heading to sort."
+      ? "Stock on hand with expiration dropdown calendar and dates received/released. Click a column heading to sort."
       : "Every receipt and release recorded under the selected event. Click a column heading to sort.";
 
     if (rows.length === 0) {
       $("invBody").innerHTML = `<tr><td colspan="${cols.length}" class="text-muted">${tab === "stock" ? "No relief items recorded yet." : "No received or released goods recorded for this event yet."}</td></tr>`;
       return;
     }
+
     $("invBody").innerHTML = rows.map((r) => {
       if (tab === "stock") {
         const low = r.quantity_on_hand <= r.reorder_threshold;
+        const exp = getExpiryStatus(r.expiration_date);
+        const isOpen = openCalItemId === r.item_id;
+        const trigClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
+        const warnBadge = exp.state === "expired"
+          ? `<span class="badge badge-expired">Expired</span>`
+          : exp.state === "expiring"
+            ? `<span class="badge badge-expiring">Expires in ${exp.days}d</span>`
+            : "";
+
         return `<tr>
           <td><strong>${esc(r.item_name)}</strong></td>
           <td>${esc(r.category)}</td>
           <td><strong>${r.quantity_on_hand}</strong> ${esc(r.unit)} ${low ? '<span class="badge badge-low">Low Stock</span>' : ""}</td>
+          <td>
+            <div class="exp-dropdown-wrap">
+              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${r.item_id}">
+                &#128197; ${esc(exp.label)} &#9662;
+              </button>
+              ${warnBadge}
+              ${isOpen ? buildMiniCalendarHtml(r) : ""}
+            </div>
+          </td>
           <td>${r.total_received ?? 0} ${esc(r.unit)}</td>
           <td>${r.total_released ?? 0} ${esc(r.unit)}</td>
           <td>${fmtDate(r.last_received_at)}</td>
@@ -1745,6 +1844,60 @@ function exportAftermathReport(incidentId) {
     }).join("");
   }
 
+  $("invBody").addEventListener("click", async (e) => {
+    const toggleBtn = e.target.closest("[data-exp-toggle]");
+    if (toggleBtn) {
+      e.stopPropagation();
+      const id = Number(toggleBtn.dataset.expToggle);
+      if (openCalItemId === id) {
+        openCalItemId = null;
+      } else {
+        openCalItemId = id;
+        const item = dashboardData.inventory.find((i) => i.item_id === id);
+        if (item && item.expiration_date) {
+          const [y, m] = item.expiration_date.split("-").map(Number);
+          calViewDate = new Date(y, m - 1, 1);
+        } else {
+          calViewDate = new Date();
+          calViewDate.setDate(1);
+        }
+      }
+      renderInventory();
+      return;
+    }
+
+    const navBtn = e.target.closest("[data-exp-nav]");
+    if (navBtn) {
+      e.stopPropagation();
+      calViewDate = new Date(calViewDate.getFullYear(), calViewDate.getMonth() + Number(navBtn.dataset.expNav), 1);
+      renderInventory();
+      return;
+    }
+
+    const pickBtn = e.target.closest("[data-pick-exp]");
+    if (pickBtn) {
+      e.stopPropagation();
+      const itemId = Number(pickBtn.dataset.itemId);
+      const pickedDate = pickBtn.dataset.pickExp;
+      const res = await fetch(`/api/inventory/${itemId}/expiration`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expiration_date: pickedDate })
+      });
+      if (res.ok) {
+        openCalItemId = null;
+        await refreshDashboard();
+      }
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (openCalItemId !== null && !e.target.closest(".exp-dropdown-wrap")) {
+      openCalItemId = null;
+      renderInventory();
+    }
+  });
+
   $("invHead").addEventListener("click", (e) => {
     const btn = e.target.closest(".sort-btn");
     if (!btn) return;
@@ -1753,99 +1906,19 @@ function exportAftermathReport(incidentId) {
     else { st.key = key; st.dir = COLS[tab].find((c) => c.key === key).type === "text" ? "asc" : "desc"; }
     renderInventory();
   });
+
   document.querySelectorAll("[data-invtab]").forEach((b) => b.addEventListener("click", () => {
     tab = b.dataset.invtab;
+    openCalItemId = null;
     document.querySelectorAll("[data-invtab]").forEach((x) => {
       x.classList.toggle("active", x === b);
       x.setAttribute("aria-selected", x === b ? "true" : "false");
     });
     renderInventory();
   }));
+
   $("invSearch").addEventListener("input", renderInventory);
   $("invTypeFilter").addEventListener("change", renderInventory);
-
-
-  // ---- calendar tab ----
-  let calMonth = new Date(); calMonth.setDate(1); calMonth.setHours(0, 0, 0, 0);
-  let calMoves = [], calSelected = null, calSig = "";
-  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-  async function loadCalendar(force) {
-    const y = calMonth.getFullYear(), m = calMonth.getMonth() + 1;
-    try {
-      const res = await fetch(`/api/inventory/movements?year=${y}&month=${m}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      const sig = `${y}-${m}-${JSON.stringify(data)}`;
-      if (!force && sig === calSig) return;     // nothing new: skip the redraw
-      calSig = sig; calMoves = data; drawCalendar();
-    } catch (_) {}
-  }
-  function renderCalendar() { drawCalendar(); loadCalendar(false); }
-
-  function drawCalendar() {
-    const buckets = {};
-    calMoves.forEach((t) => {
-      const k = dayKey(new Date(t.logged_at));
-      (buckets[k] ||= { IN: [], OUT: [] })[t.tx_type].push(t);
-    });
-    const y = calMonth.getFullYear(), mo = calMonth.getMonth();
-    const daysInMonth = new Date(y, mo + 1, 0).getDate(), offset = calMonth.getDay();
-    const rows = Math.ceil((offset + daysInMonth) / 7);
-    const todayKey = dayKey(new Date());
-    let monthIn = 0, monthOut = 0;
-    Object.entries(buckets).forEach(([k, b]) => { const d = k.split("-").map(Number); if (d[0] === y && d[1] === mo + 1) { monthIn += b.IN.length; monthOut += b.OUT.length; } });
-
-    let cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("");
-    for (let i = 0; i < rows * 7; i++) {
-      const d = new Date(y, mo, 1 - offset + i), k = dayKey(d), b = buckets[k] || { IN: [], OUT: [] };
-      const label = `${d.toLocaleDateString([], { dateStyle: "medium" })}: ${b.IN.length} received, ${b.OUT.length} released`;
-      cells += `<button type="button" class="cal-day${d.getMonth() !== mo ? " muted" : ""}${k === todayKey ? " today" : ""}${k === calSelected ? " sel" : ""}" data-cal-day="${k}" aria-label="${label}">` +
-        `<span class="cal-num">${d.getDate()}</span>` +
-        (b.IN.length ? `<span class="cal-pill cal-in">${b.IN.length} in</span>` : "") +
-        (b.OUT.length ? `<span class="cal-pill cal-out">${b.OUT.length} out</span>` : "") + "</button>";
-    }
-
-    let detail = '<p class="text-sm text-muted">Select a day to see what was received and released.</p>';
-    if (calSelected) {
-      const [sy, sm, sd] = calSelected.split("-").map(Number);
-      const title = new Date(sy, sm - 1, sd).toLocaleDateString([], { dateStyle: "full" });
-      const b = buckets[calSelected];
-      const list = b ? b.IN.concat(b.OUT).sort((p, q) => Date.parse(p.logged_at) - Date.parse(q.logged_at)) : [];
-      detail = `<h4>${esc(title)}</h4>` + (list.length
-        ? `<div class="table-responsive"><table><thead><tr><th>Time</th><th>Movement</th><th>Relief item</th><th>Quantity</th><th>Source / recipient</th><th>Event</th><th>Recorded by</th></tr></thead><tbody>` +
-          list.map((t) => {
-            const isIn = t.tx_type === "IN";
-            const party = isIn && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient;
-            return `<tr><td>${esc(new Date(t.logged_at).toLocaleTimeString([], { timeStyle: "short" }))}</td>` +
-              `<td><span class="badge ${isIn ? "badge-active" : "badge-Submitted"}">${isIn ? "Received" : "Released"}</span></td>` +
-              `<td><strong>${esc(t.item_name)}</strong></td><td>${isIn ? "+" : "-"}${t.quantity} ${esc(t.unit)}</td>` +
-              `<td>${esc(party)}</td><td>${esc(t.incident_title)}</td><td>${esc(t.recorded_by_name)}</td></tr>`;
-          }).join("") + "</tbody></table></div>"
-        : '<p class="text-sm text-muted">No relief goods were received or released on this day.</p>');
-    }
-
-    $("invCalendar").innerHTML =
-      `<div class="cal-head"><h3>${calMonth.toLocaleDateString([], { month: "long", year: "numeric" })}</h3>` +
-      `<div class="cal-nav"><button type="button" class="btn btn-ghost btn-sm" data-cal-nav="prev" aria-label="Previous month">&lsaquo; Prev</button>` +
-      `<button type="button" class="btn btn-outline btn-sm" data-cal-nav="today">Today</button>` +
-      `<button type="button" class="btn btn-ghost btn-sm" data-cal-nav="next" aria-label="Next month">Next &rsaquo;</button></div></div>` +
-      `<div class="cal-grid">${cells}</div>` +
-      `<div class="cal-legend"><span class="cal-pill cal-in">in</span> received <span class="cal-pill cal-out">out</span> released <span>This month: ${monthIn} received, ${monthOut} released (all events)</span></div>` +
-      `<div class="cal-detail">${detail}</div>`;
-  }
-
-  $("invCalendar").addEventListener("click", (e) => {
-    const nav = e.target.closest("[data-cal-nav]"), day = e.target.closest("[data-cal-day]");
-    if (nav) {
-      const t = nav.dataset.calNav;
-      if (t === "today") { calMonth = new Date(); calMonth.setDate(1); calMonth.setHours(0, 0, 0, 0); calSelected = dayKey(new Date()); }
-      else { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (t === "next" ? 1 : -1), 1); calSelected = null; }
-      calSig = ""; calMoves = []; drawCalendar(); loadCalendar(true);
-    } else if (day) {
-      calSelected = day.dataset.calDay; drawCalendar();
-    }
-  });
 
   window.renderCollegeInventory = renderInventory;
 })();

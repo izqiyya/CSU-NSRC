@@ -673,14 +673,14 @@
         <div class="card-header">
           <div>
             <h2>Relief Goods Inventory</h2>
-            <p id="invNote" class="text-muted text-sm">Stock on hand with the dates goods were received and released. Click a column heading to sort.</p>
+            <p id="invNote" class="text-muted text-sm">Stock on hand with expiration calendar and dates received/released. Click a column heading to sort.</p>
           </div>
           <div class="seg-tabs" role="tablist">
             <button type="button" class="seg-btn active" data-invtab="stock" role="tab">Stock by Item</button>
             <button type="button" class="seg-btn" data-invtab="log" role="tab">Received &amp; Released Log</button>
-            <button type="button" class="seg-btn" data-invtab="calendar" role="tab">Calendar</button>
           </div>
         </div>
+        <div id="invExpiryAlert" class="error-box hidden" style="margin-bottom: 0.75rem;"></div>
         <div class="header-actions inv-filters">
           <input type="text" id="invSearch" placeholder="Search item, category, or recipient..." />
           <select id="invTypeFilter" class="hidden" aria-label="Filter movements">
@@ -690,13 +690,12 @@
           </select>
           <span id="invCount" class="text-sm text-muted"></span>
         </div>
-        <div class="table-responsive">
+        <div class="table-responsive" style="overflow: visible;">
           <table>
             <thead id="invHead"></thead>
             <tbody id="invBody"></tbody>
           </table>
         </div>
-        <div id="invCalendar" class="hidden"></div>
       </section>
       </div>
       </div>
@@ -1071,6 +1070,10 @@
 
         <label>Low-Stock Alert Threshold *</label>
         <input type="number" name="reorder_threshold" min="1" placeholder="Enter Alert Threshold" required />
+
+
+        <label>Expiration Date (Optional)</label>
+        <input type="date" name="expiration_date" />
 
 
         <div class="modal-footer">

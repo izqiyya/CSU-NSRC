@@ -241,6 +241,7 @@ def init_db():
         """,
         "CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_user_id, message_id);",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT DEFAULT 'Active';",
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS expiration_date DATE NULL;",
     ]
 
     for stmt in schema_statements:
@@ -765,6 +766,9 @@ def get_dashboard(incident_id):
         ORDER BY i.category, i.item_name
     """)
     inventory = cur.fetchall()
+    for item in inventory:
+        if item.get("expiration_date"):
+            item["expiration_date"] = item["expiration_date"].isoformat()
 
     cur.execute("SELECT * FROM partner_institutions ORDER BY institution_name")
     partners = cur.fetchall()
@@ -1044,22 +1048,40 @@ def add_partner():
 @admin_required
 def add_inventory_item():
     data = request.json
+    exp_date = (data.get("expiration_date") or "").strip() or None
     db = get_db()
     cur = db.cursor()
     cur.execute("""
-        INSERT INTO inventory_items (item_name, category, quantity_on_hand, unit, reorder_threshold)
-        VALUES (%s, %s, 0, %s, %s)
+        INSERT INTO inventory_items (item_name, category, quantity_on_hand, unit, reorder_threshold, expiration_date)
+        VALUES (%s, %s, 0, %s, %s, %s)
         RETURNING item_id
     """, (
         data["item_name"].strip(),
         data["category"],
         data["unit"].strip(),
         int(data["reorder_threshold"]),
+        exp_date,
     ))
     item_id = cur.fetchone()["item_id"]
     db.commit()
     db.close()
     return jsonify({"message": "Relief item added.", "item_id": item_id}), 201
+
+
+@app.route("/api/inventory/<int:item_id>/expiration", methods=["PATCH"])
+@login_required
+def update_item_expiration(item_id):
+    data = request.json or {}
+    exp_date = (data.get("expiration_date") or "").strip() or None
+    db = get_db()
+    cur = db.cursor()
+    cur.execute(
+        "UPDATE inventory_items SET expiration_date = %s WHERE item_id = %s",
+        (exp_date, item_id),
+    )
+    db.commit()
+    db.close()
+    return jsonify({"message": "Expiration date updated.", "expiration_date": exp_date})
 
 
 @app.route("/api/inventory/transactions", methods=["POST"])
