@@ -1069,12 +1069,7 @@ def add_inventory_item():
     data = request.json or {}
     date_arrived = (data.get("date_arrived") or "").strip() or None
     exp_date = (data.get("expiration_date") or "").strip() or None
-    try:
-        initial_qty = int(data.get("quantity_on_hand", 0))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Stock on hand must be a valid whole number."}), 400
-    if initial_qty < 0:
-        return jsonify({"error": "Stock on hand cannot be negative."}), 400
+    initial_qty = max(0, int(data.get("quantity_on_hand") or 0))
     incident_id = data.get("incident_id")
     inputted_by = session.get("username") or "CSU-NSRC"
 
@@ -1184,3 +1179,82 @@ def record_transaction():
 
     if tx_type == "OUT" and item["quantity_on_hand"] < qty:
         db.close()
+        return jsonify({"error": "Insufficient stock available for release."}), 400
+
+    new_qty = item["quantity_on_hand"] + qty if tx_type == "IN" else item["quantity_on_hand"] - qty
+    if tx_type == "IN":
+        cur.execute(
+            "UPDATE inventory_items SET quantity_on_hand = %s, date_arrived = COALESCE(date_arrived, CURRENT_DATE) WHERE item_id = %s",
+            (new_qty, item_id),
+        )
+    else:
+        cur.execute("UPDATE inventory_items SET quantity_on_hand = %s WHERE item_id = %s", (new_qty, item_id))
+
+    cur.execute("""
+        INSERT INTO relief_transactions
+        (incident_id, item_id, partner_id, tx_type, quantity, source_or_recipient, recorded_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+    """, (
+        incident_id,
+        item_id,
+        partner_id,
+        tx_type,
+        qty,
+        data["source_or_recipient"].strip(),
+        session["user_id"],
+    ))
+
+    db.commit()
+    db.close()
+    return jsonify({"message": f"Relief {tx_type} transaction recorded."}), 201
+
+
+@app.route("/api/incidents/<int:incident_id>/export", methods=["GET"])
+@login_required
+@admin_required
+def export_aftermath_csv(incident_id):
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT * FROM incidents WHERE incident_id = %s", (incident_id,))
+    incident = cur.fetchone()
+
+    cur.execute("""
+        SELECT c.college_code, c.college_name, s.student_id, s.full_name, s.program,
+               s.address, COALESCE(s.boarding_house, '') AS boarding_house,
+               s.contact_number, s.impact_type, s.current_status,
+               COALESCE(e.name, 'None') AS evacuation_center
+        FROM affected_students s
+        JOIN colleges c ON s.college_id = c.college_id
+        LEFT JOIN evacuation_centers e ON s.assigned_center_id = e.center_id
+        WHERE s.incident_id = %s
+        ORDER BY c.college_code, s.full_name
+    """, (incident_id,))
+    rows = cur.fetchall()
+    db.close()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["CSU NSRC AFTERMATH REPORT", incident["title"] if incident else f"Incident #{incident_id}"])
+    writer.writerow([])
+    writer.writerow([
+        "College Code", "College Name", "Student ID", "Full Name", "Program",
+        "Address", "Boarding House", "Contact Number", "Impact Type", "Current Status",
+        "Assigned Evacuation Center"
+    ])
+    for r in rows:
+        writer.writerow([
+            r["college_code"], r["college_name"], r["student_id"], r["full_name"],
+            r["program"], r["address"], r["boarding_house"], r["contact_number"],
+            r["impact_type"], r["current_status"], r["evacuation_center"]
+        ])
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=CSU_NSRC_Aftermath_Report_Incident_{incident_id}.csv"},
+    )
+
+
+if __name__ == "__main__":
+    init_db()
+    app.run(debug=True, port=5000)
