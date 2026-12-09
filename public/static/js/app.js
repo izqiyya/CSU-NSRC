@@ -222,9 +222,10 @@ async function refreshDashboard() {
   const res = await fetch(`/api/dashboard/${activeIncidentId || 0}`);
   if (!res.ok) return;
   dashboardData = await res.json();
-  if (!dashboardData.inventory || dashboardData.inventory.length === 0) {
-    dashboardData.inventory = htmlSeedInventory;
-  }
+  const dbItems = dashboardData.inventory || [];
+  const dbNames = new Set(dbItems.map((i) => i.item_name.trim().toLowerCase()));
+  const extraHtmlItems = htmlSeedInventory.filter((i) => !dbNames.has(i.item_name.trim().toLowerCase()));
+  dashboardData.inventory = [...extraHtmlItems, ...dbItems];
 
 
   if (currentUser.role === "CSU_NSRC_ADMIN") {
