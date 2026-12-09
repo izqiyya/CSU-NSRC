@@ -242,6 +242,7 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_user_id, message_id);",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT DEFAULT 'Active';",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS expiration_date DATE NULL;",
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS date_arrived DATE NULL;",
     ]
 
     for stmt in schema_statements:
@@ -769,6 +770,8 @@ def get_dashboard(incident_id):
     for item in inventory:
         if item.get("expiration_date"):
             item["expiration_date"] = item["expiration_date"].isoformat()
+        if item.get("date_arrived"):
+            item["date_arrived"] = item["date_arrived"].isoformat()
 
     cur.execute("SELECT * FROM partner_institutions ORDER BY institution_name")
     partners = cur.fetchall()
@@ -1048,18 +1051,22 @@ def add_partner():
 @admin_required
 def add_inventory_item():
     data = request.json
+    date_arrived = (data.get("date_arrived") or "").strip() or None
     exp_date = (data.get("expiration_date") or "").strip() or None
+    if date_arrived and exp_date and exp_date < date_arrived:
+        return jsonify({"error": "Expiration date cannot be earlier than the date arrived at NSRC office."}), 400
     db = get_db()
     cur = db.cursor()
     cur.execute("""
-        INSERT INTO inventory_items (item_name, category, quantity_on_hand, unit, reorder_threshold, expiration_date)
-        VALUES (%s, %s, 0, %s, %s, %s)
+        INSERT INTO inventory_items (item_name, category, quantity_on_hand, unit, reorder_threshold, date_arrived, expiration_date)
+        VALUES (%s, %s, 0, %s, %s, %s, %s)
         RETURNING item_id
     """, (
         data["item_name"].strip(),
         data["category"],
         data["unit"].strip(),
         int(data["reorder_threshold"]),
+        date_arrived,
         exp_date,
     ))
     item_id = cur.fetchone()["item_id"]
@@ -1076,6 +1083,21 @@ def update_item_expiration(item_id):
     exp_date = (data.get("expiration_date") or "").strip() or None
     db = get_db()
     cur = db.cursor()
+    cur.execute("""
+        SELECT COALESCE(
+            i.date_arrived,
+            (SELECT MIN(DATE(t.logged_at)) FROM relief_transactions t WHERE t.item_id = i.item_id AND t.tx_type = 'IN')
+        ) AS arrived_date
+        FROM inventory_items i
+        WHERE i.item_id = %s
+    """, (item_id,))
+    row = cur.fetchone()
+    if row and row.get("arrived_date") and exp_date:
+        arrived_str = row["arrived_date"].isoformat()
+        if exp_date < arrived_str:
+            db.close()
+            return jsonify({"error": f"Expiration date cannot be before arrival at NSRC office ({arrived_str})."}), 400
+
     cur.execute(
         "UPDATE inventory_items SET expiration_date = %s WHERE item_id = %s",
         (exp_date, item_id),
@@ -1115,7 +1137,13 @@ def record_transaction():
         return jsonify({"error": "Insufficient stock available for release."}), 400
 
     new_qty = item["quantity_on_hand"] + qty if tx_type == "IN" else item["quantity_on_hand"] - qty
-    cur.execute("UPDATE inventory_items SET quantity_on_hand = %s WHERE item_id = %s", (new_qty, item_id))
+    if tx_type == "IN":
+        cur.execute(
+            "UPDATE inventory_items SET quantity_on_hand = %s, date_arrived = COALESCE(date_arrived, CURRENT_DATE) WHERE item_id = %s",
+            (new_qty, item_id),
+        )
+    else:
+        cur.execute("UPDATE inventory_items SET quantity_on_hand = %s WHERE item_id = %s", (new_qty, item_id))
 
     cur.execute("""
         INSERT INTO relief_transactions

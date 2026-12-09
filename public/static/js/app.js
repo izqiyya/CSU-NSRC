@@ -23,6 +23,7 @@ function getHtmlSeedInventory() {
       unit: tr.dataset.unit,
       reorder_threshold: Number(tr.dataset.threshold || 10),
       quantity_on_hand: qty,
+      date_arrived: tr.dataset.arrived || null,
       expiration_date: tr.dataset.exp || null,
       total_received: qty,
       total_released: 0,
@@ -1196,6 +1197,10 @@ document.getElementById("centerForm").addEventListener("submit", async (e) => {
 document.getElementById("itemForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const payload = Object.fromEntries(new FormData(e.target).entries());
+  if (payload.date_arrived && payload.expiration_date && payload.expiration_date < payload.date_arrived) {
+    alert("Expiration date cannot be earlier than the date arrived in the NSRC office.");
+    return;
+  }
   const res = await fetch("/api/inventory", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1205,6 +1210,9 @@ document.getElementById("itemForm").addEventListener("submit", async (e) => {
     e.target.reset();
     closeModal("modalItem");
     await refreshDashboard();
+  } else {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || "Could not add relief item.");
   }
 });
 
@@ -1671,6 +1679,18 @@ function exportAftermathReport(incidentId) {
   const fmtDate = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
   const toYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
+  function getArrivedYMD(item) {
+    if (item.date_arrived) return String(item.date_arrived).slice(0, 10);
+    if (item.last_received_at) return toYMD(new Date(item.last_received_at));
+    return null;
+  }
+
+  function formatYMDLabel(ymd) {
+    if (!ymd) return "Not Recorded";
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  }
+
   function getExpiryStatus(expStr, emptyLabel = "Set Date") {
     if (!expStr) return { state: "none", days: null, label: emptyLabel };
     const [y, m, d] = expStr.split("-").map(Number);
@@ -1717,6 +1737,7 @@ function exportAftermathReport(incidentId) {
     const daysInMonth = new Date(y, mo + 1, 0).getDate();
     const todayStr = toYMD(new Date());
     const st = getExpiryStatus(item.expiration_date);
+    const arrivedYMD = getArrivedYMD(item);
 
     let cells = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
       .map((d) => `<div class="exp-mini-dow">${d}</div>`)
@@ -1726,20 +1747,24 @@ function exportAftermathReport(incidentId) {
     for (let i = 0; i < totalCells; i++) {
       const d = new Date(y, mo, 1 - firstDay + i);
       const ymd = toYMD(d);
+      const isBeforeArrival = arrivedYMD ? ymd < arrivedYMD : false;
       const isTarget = item.expiration_date === ymd;
       const cls = [
         "exp-mini-day",
         d.getMonth() !== mo ? "muted" : "",
         ymd === todayStr ? "today" : "",
+        isBeforeArrival ? "is-disabled" : "",
         isTarget ? `exp-target ${st.state === "expiring" ? "soon" : ""}` : ""
       ].filter(Boolean).join(" ");
-      cells += `<button type="button" class="${cls}" data-pick-exp="${ymd}" data-item-id="${item.item_id}">${d.getDate()}</button>`;
+      cells += `<button type="button" class="${cls}" ${isBeforeArrival ? 'disabled title="Cannot pick a date before relief arrived at NSRC office"' : `data-pick-exp="${ymd}" data-item-id="${item.item_id}"`}>${d.getDate()}</button>`;
     }
 
-    let statusNote = "Click any date to set expiration.";
-    if (st.state === "expired") statusNote = `<span style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>`;
-    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires in ${st.days} day(s)</span>`;
-    else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)`;
+    let statusNote = arrivedYMD
+      ? `Arrived at NSRC: <strong>${formatYMDLabel(arrivedYMD)}</strong>. Dates before arrival are restricted.`
+      : "Click any date to set expiration.";
+    if (st.state === "expired") statusNote = `<span style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
+    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires in ${st.days} day(s)</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
+    else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
 
     return `
       <div class="exp-popover" onclick="event.stopPropagation()">
@@ -1755,19 +1780,21 @@ function exportAftermathReport(incidentId) {
       </div>`;
   }
 
-  // --- Central Admin: Relief Goods Inventory Stock (Admin sets Expiration Date) ---
+  // --- Central Admin: Relief Goods Inventory Stock (Arrival Date + Admin-set Expiration Date) ---
   function renderAdminReliefInventory() {
     renderExpiryAlertBox("adminInvExpiryAlert", true);
     const invBody = $("inventoryTableBody");
     if (!invBody) return;
 
     if (dashboardData.inventory.length === 0) {
-      invBody.innerHTML = `<tr><td colspan="6" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
+      invBody.innerHTML = `<tr><td colspan="7" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
       return;
     }
 
     invBody.innerHTML = dashboardData.inventory.map((item) => {
       const low = item.quantity_on_hand <= item.reorder_threshold;
+      const arrivedYMD = getArrivedYMD(item);
+      const arrivedLabel = formatYMDLabel(arrivedYMD);
       const exp = getExpiryStatus(item.expiration_date, "Set Expiration");
       const isOpen = openCalItemId === item.item_id;
       const trigClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
@@ -1787,9 +1814,10 @@ function exportAftermathReport(incidentId) {
             <strong>${item.quantity_on_hand}</strong> ${esc(item.unit)}
             ${low ? `<span class="badge badge-low">Low Stock</span>` : ""}
           </td>
+          <td><span class="arrived-pill">&#128230; ${esc(arrivedLabel)}</span></td>
           <td>
             <div class="exp-dropdown-wrap">
-              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${item.item_id}" title="Set expiration date (Central Admin)">
+              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${item.item_id}" title="Set expiration date (restricted to on or after ${esc(arrivedLabel)})">
                 &#128197; ${esc(exp.label)} &#9662;
               </button>
               ${warnBadge}
@@ -1810,8 +1838,12 @@ function exportAftermathReport(incidentId) {
       } else {
         openCalItemId = id;
         const item = dashboardData.inventory.find((i) => i.item_id === id);
+        const arrivedYMD = item ? getArrivedYMD(item) : null;
         if (item && item.expiration_date) {
           const [y, m] = item.expiration_date.split("-").map(Number);
+          calViewDate = new Date(y, m - 1, 1);
+        } else if (arrivedYMD) {
+          const [y, m] = arrivedYMD.split("-").map(Number);
           calViewDate = new Date(y, m - 1, 1);
         } else {
           calViewDate = new Date();
@@ -1836,6 +1868,12 @@ function exportAftermathReport(incidentId) {
       const itemId = Number(pickBtn.dataset.itemId);
       const pickedDate = pickBtn.dataset.pickExp;
       const targetItem = dashboardData.inventory.find((i) => i.item_id === itemId);
+      const arrivedYMD = targetItem ? getArrivedYMD(targetItem) : null;
+
+      if (arrivedYMD && pickedDate < arrivedYMD) {
+        alert(`Expiration date cannot be earlier than the date the relief arrived at the NSRC office (${formatYMDLabel(arrivedYMD)}).`);
+        return;
+      }
 
       if (targetItem && targetItem._isHtmlSeed) {
         targetItem.expiration_date = pickedDate;
@@ -1849,10 +1887,13 @@ function exportAftermathReport(incidentId) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expiration_date: pickedDate })
       });
-      if (res.ok) {
-        openCalItemId = null;
-        await refreshDashboard();
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "Could not update expiration date.");
+        return;
       }
+      openCalItemId = null;
+      await refreshDashboard();
     }
   });
 

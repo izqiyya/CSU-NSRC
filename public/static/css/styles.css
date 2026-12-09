@@ -705,3 +705,18 @@ th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { colo
 }
 .exp-readonly.is-expired { border-color: #dc2626; background: #fef2f2; color: #991b1b; }
 .exp-readonly.is-expiring { border-color: #d97706; background: #fffbeb; color: #92400e; }
+
+.exp-mini-day.is-disabled,
+.exp-mini-day:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+  text-decoration: line-through;
+  background: transparent !important;
+  color: var(--muted) !important;
+}
+.arrived-pill {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  padding: 0.22rem 0.55rem; border-radius: var(--radius-sm);
+  background: var(--csu-green-soft); color: var(--csu-green-dark);
+  font-size: 0.8rem; font-weight: 700; white-space: nowrap;
+}
