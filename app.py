@@ -751,7 +751,19 @@ def get_dashboard(incident_id):
     """, (incident_id,))
     centers = cur.fetchall()
 
-    cur.execute("SELECT * FROM inventory_items ORDER BY category, item_name")
+    cur.execute("""
+        SELECT i.*,
+               (SELECT MAX(t.logged_at) FROM relief_transactions t
+                WHERE t.item_id = i.item_id AND t.tx_type = 'IN') AS last_received_at,
+               (SELECT MAX(t.logged_at) FROM relief_transactions t
+                WHERE t.item_id = i.item_id AND t.tx_type = 'OUT') AS last_released_at,
+               (SELECT COALESCE(SUM(t.quantity), 0) FROM relief_transactions t
+                WHERE t.item_id = i.item_id AND t.tx_type = 'IN') AS total_received,
+               (SELECT COALESCE(SUM(t.quantity), 0) FROM relief_transactions t
+                WHERE t.item_id = i.item_id AND t.tx_type = 'OUT') AS total_released
+        FROM inventory_items i
+        ORDER BY i.category, i.item_name
+    """)
     inventory = cur.fetchall()
 
     cur.execute("SELECT * FROM partner_institutions ORDER BY institution_name")

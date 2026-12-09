@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="en"> 
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=10" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
 
 
-  <!-- LOGIN VIEW -->
+    <!-- LOGIN VIEW -->
   <div id="loginScreen" class="login-wrapper">
     <div class="login-card">
       <div class="brand-badge">CARAGA STATE UNIVERSITY</div>
@@ -40,7 +40,7 @@
 
         <div id="loginError" class="error-box hidden"></div>
         <div id="loginSuccess" class="success-box hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Log In</button>
+        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Sign In to Office Portal</button>
 
         <p class="auth-switch">No account yet? <button type="button" class="link-btn" id="showRegisterBtn">Create an account</button></p>
       </form>
@@ -80,7 +80,7 @@
         <div id="registerError" class="error-box hidden"></div>
         <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Create Account</button>
 
-        <p class="auth-switch">Already have an account? <button type="button" class="link-btn" id="showLoginBtn">Log in</button></p>
+        <p class="auth-switch">Already have an account? <button type="button" class="link-btn" id="showLoginBtn">Sign in</button></p>
       </form>
     </div>
   </div>
@@ -115,7 +115,7 @@
               <span class="acc-sub"></span>
             </div>
             <button type="button" role="menuitem" class="acc-item" onclick="openAccountModal()">Manage account</button>
-            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Log out</button>
+            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Sign out</button>
           </div>
         </div>
       </div>
@@ -224,7 +224,7 @@
           <section class="card">
             <div class="card-header">
               <div>
-                <h2>SUMMARY</h2>
+                <h2>Summary Across All 7 CSU Colleges</h2>
                 <p class="text-muted text-sm">Click any college card below or in the left menu to inspect its detailed records.</p>
               </div>
               <span class="live-indicator">● Live Database Sync (15s)</span>
@@ -533,7 +533,7 @@
               <span class="acc-sub"></span>
             </div>
             <button type="button" role="menuitem" class="acc-item" onclick="openAccountModal()">Manage account</button>
-            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Log out</button>
+            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Sign out</button>
           </div>
         </div>
       </div>
@@ -655,6 +655,35 @@
           </div>
         </section>
       </div>
+    
+      <!-- RELIEF GOODS INVENTORY (stock, dates received / released) -->
+      <section class="card" id="collegeInventoryCard">
+        <div class="card-header">
+          <div>
+            <h2>Relief Goods Inventory</h2>
+            <p id="invNote" class="text-muted text-sm">Stock on hand with the dates goods were received and released. Click a column heading to sort.</p>
+          </div>
+          <div class="seg-tabs" role="tablist">
+            <button type="button" class="seg-btn active" data-invtab="stock" role="tab">Stock by Item</button>
+            <button type="button" class="seg-btn" data-invtab="log" role="tab">Received &amp; Released Log</button>
+          </div>
+        </div>
+        <div class="header-actions inv-filters">
+          <input type="text" id="invSearch" placeholder="Search item, category, or recipient..." />
+          <select id="invTypeFilter" class="hidden" aria-label="Filter movements">
+            <option value="">All movements</option>
+            <option value="IN">Received (IN)</option>
+            <option value="OUT">Released (OUT)</option>
+          </select>
+          <span id="invCount" class="text-sm text-muted"></span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead id="invHead"></thead>
+            <tbody id="invBody"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1087,7 +1116,7 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=10"></script>
+  <script src="/static/js/app.js?v=11"></script>
 </body>
 </html>
 

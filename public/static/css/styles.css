@@ -1,5 +1,11 @@
 /* ==========================================================
-   CSU NSRC Tracking System
+   CSU NSRC Tracking System: stylesheet v2
+   Replaces both the original and styles.css (v1).
+   All original class names are preserved.
+   Optional helpers you can add to your HTML:
+     .nowrap    keep a cell on one line (e.g. student IDs)
+     .num       tabular figures for IDs, contacts, counts
+   Optional font: Public Sans via Google Fonts <link>.
    ========================================================== */
 
 :root {
@@ -610,3 +616,18 @@ input:disabled { background: #eef2f0; color: var(--muted); cursor: not-allowed; 
   .msg-layout.msg-admin { grid-template-columns: 1fr; }
   .msg-threads { border-right: 0; padding-right: 0; max-height: 160px; }
 }
+
+
+/* ---------- College relief goods inventory ---------- */
+.seg-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface); }
+.seg-btn { background: none; border: 0; padding: 0.5rem 1rem; font: inherit; font-size: 0.88rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+.seg-btn.active { background: var(--csu-green); color: #fff; }
+.seg-btn:focus-visible { outline: 2px solid var(--csu-green); outline-offset: -2px; }
+.inv-filters { margin-bottom: 0.75rem; align-items: center; flex-wrap: wrap; }
+.inv-filters input { max-width: 320px; }
+.inv-filters select { width: auto; }
+th .sort-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: inherit; color: inherit; cursor: pointer; text-align: left; white-space: nowrap; }
+th .sort-btn:hover { text-decoration: underline; }
+th .sort-btn:focus-visible { outline: 2px solid var(--csu-green); outline-offset: 2px; }
+.sort-ind { color: var(--muted); font-size: 0.75em; margin-left: 0.25rem; }
+th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { color: var(--csu-green); }

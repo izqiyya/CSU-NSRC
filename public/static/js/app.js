@@ -569,6 +569,7 @@ function renderCollegePortal() {
 
 
   renderCollegePortalTable();
+  if (window.renderCollegeInventory) window.renderCollegeInventory();
 }
 
 
@@ -1623,6 +1624,134 @@ function exportAftermathReport(incidentId) {
   $("msgInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   });
+})();
+
+
+// --- College portal: relief goods inventory (stock + dates received / released, sortable) ---
+(function setupCollegeInventory() {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const COLS = {
+    stock: [
+      { key: "item_name", label: "Relief Item", type: "text" },
+      { key: "category", label: "Category", type: "text" },
+      { key: "quantity_on_hand", label: "Stock on Hand", type: "num" },
+      { key: "total_received", label: "Total Received", type: "num" },
+      { key: "total_released", label: "Total Released", type: "num" },
+      { key: "last_received_at", label: "Last Received", type: "date" },
+      { key: "last_released_at", label: "Last Released", type: "date" }
+    ],
+    log: [
+      { key: "logged_at", label: "Date", type: "date" },
+      { key: "move", label: "Movement", type: "text" },
+      { key: "item_name", label: "Relief Item", type: "text" },
+      { key: "quantity", label: "Quantity", type: "num" },
+      { key: "party", label: "Source / Recipient", type: "text" },
+      { key: "recorded_by_name", label: "Recorded By", type: "text" }
+    ]
+  };
+  const sortState = { stock: { key: "item_name", dir: "asc" }, log: { key: "logged_at", dir: "desc" } };
+  let tab = "stock";
+
+  const fmtDate = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
+
+  function compare(type, a, b, dir) {
+    const empty = (v) => v === null || v === undefined || v === "";
+    if (empty(a) && empty(b)) return 0;
+    if (empty(a)) return 1;            // blanks always last
+    if (empty(b)) return -1;
+    let r;
+    if (type === "num") r = Number(a) - Number(b);
+    else if (type === "date") r = Date.parse(a) - Date.parse(b);
+    else r = String(a).localeCompare(String(b), undefined, { sensitivity: "base" });
+    return dir === "asc" ? r : -r;
+  }
+
+  function rowsForTab() {
+    const q = $("invSearch").value.trim().toLowerCase();
+    if (tab === "stock") {
+      return dashboardData.inventory
+        .filter((i) => `${i.item_name} ${i.category}`.toLowerCase().includes(q));
+    }
+    const typeFilter = $("invTypeFilter").value;
+    return dashboardData.transactions
+      .map((t) => ({
+        ...t,
+        move: t.tx_type === "IN" ? "Received" : "Released",
+        party: t.tx_type === "IN" && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient
+      }))
+      .filter((t) => (!typeFilter || t.tx_type === typeFilter) &&
+        `${t.item_name} ${t.party} ${t.recorded_by_name} ${t.move}`.toLowerCase().includes(q));
+  }
+
+  function renderInventory() {
+    const cols = COLS[tab], st = sortState[tab];
+    const colDef = cols.find((c) => c.key === st.key);
+    const rows = rowsForTab().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
+
+    $("invHead").innerHTML = "<tr>" + cols.map((c) => {
+      const active = c.key === st.key;
+      const ind = active ? (st.dir === "asc" ? "\u25B2" : "\u25BC") : "\u2195";
+      const aria = active ? (st.dir === "asc" ? "ascending" : "descending") : "none";
+      return `<th aria-sort="${aria}"><button type="button" class="sort-btn" data-key="${c.key}">${c.label}<span class="sort-ind" aria-hidden="true">${ind}</span></button></th>`;
+    }).join("") + "</tr>";
+
+    const total = tab === "stock" ? dashboardData.inventory.length : dashboardData.transactions.length;
+    $("invCount").textContent = `Showing ${rows.length} of ${total}`;
+    $("invTypeFilter").classList.toggle("hidden", tab !== "log");
+    $("invNote").textContent = tab === "stock"
+      ? "Stock on hand with the dates goods were received and released. Click a column heading to sort."
+      : "Every receipt and release recorded under the selected event. Click a column heading to sort.";
+
+    if (rows.length === 0) {
+      $("invBody").innerHTML = `<tr><td colspan="${cols.length}" class="text-muted">${tab === "stock" ? "No relief items recorded yet." : "No received or released goods recorded for this event yet."}</td></tr>`;
+      return;
+    }
+    $("invBody").innerHTML = rows.map((r) => {
+      if (tab === "stock") {
+        const low = r.quantity_on_hand <= r.reorder_threshold;
+        return `<tr>
+          <td><strong>${esc(r.item_name)}</strong></td>
+          <td>${esc(r.category)}</td>
+          <td><strong>${r.quantity_on_hand}</strong> ${esc(r.unit)} ${low ? '<span class="badge badge-low">Low Stock</span>' : ""}</td>
+          <td>${r.total_received ?? 0} ${esc(r.unit)}</td>
+          <td>${r.total_released ?? 0} ${esc(r.unit)}</td>
+          <td>${fmtDate(r.last_received_at)}</td>
+          <td>${fmtDate(r.last_released_at)}</td>
+        </tr>`;
+      }
+      const isIn = r.tx_type === "IN";
+      return `<tr>
+        <td>${fmtDate(r.logged_at)}</td>
+        <td><span class="badge ${isIn ? "badge-active" : "badge-Submitted"}">${r.move}</span></td>
+        <td><strong>${esc(r.item_name)}</strong></td>
+        <td>${isIn ? "+" : "-"}${r.quantity} ${esc(r.unit)}</td>
+        <td>${esc(r.party)}</td>
+        <td>${esc(r.recorded_by_name)}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  $("invHead").addEventListener("click", (e) => {
+    const btn = e.target.closest(".sort-btn");
+    if (!btn) return;
+    const st = sortState[tab], key = btn.dataset.key;
+    if (st.key === key) st.dir = st.dir === "asc" ? "desc" : "asc";
+    else { st.key = key; st.dir = COLS[tab].find((c) => c.key === key).type === "text" ? "asc" : "desc"; }
+    renderInventory();
+  });
+  document.querySelectorAll("[data-invtab]").forEach((b) => b.addEventListener("click", () => {
+    tab = b.dataset.invtab;
+    document.querySelectorAll("[data-invtab]").forEach((x) => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-selected", x === b ? "true" : "false");
+    });
+    renderInventory();
+  }));
+  $("invSearch").addEventListener("input", renderInventory);
+  $("invTypeFilter").addEventListener("change", renderInventory);
+
+  window.renderCollegeInventory = renderInventory;
 })();
 
 
