@@ -1,2235 +1,1356 @@
 let currentUser = null;
+let incidents = [];
 let activeIncidentId = null;
-let allIncidents = [];
-let currentAdminView = "summary";
-let selectedCollegeCode = null;
-let dashboardData = {
-  college_stats: [],
-  students: [],
-  evacuation_centers: [],
-  inventory: [],
-  partners: [],
-  transactions: []
-};
+let dashboardData = null;
 
-function getHtmlSeedInventory() {
-  const rows = document.querySelectorAll("#inventoryTableBody tr[data-default-item]");
-  return Array.from(rows).map((tr) => {
-    const qty = Number(tr.dataset.qty || 0);
-    return {
-      item_id: Number(tr.dataset.itemId),
-      item_name: tr.dataset.itemName,
-      category: tr.dataset.category,
-      unit: tr.dataset.unit,
-      reorder_threshold: Number(tr.dataset.threshold || 10),
-      quantity_on_hand: qty,
-      date_arrived: tr.dataset.arrived || null,
-      expiration_date: tr.dataset.exp || null,
-      total_received: qty,
-      total_released: 0,
-      last_received_at: null,
-      last_released_at: null,
-      _isHtmlSeed: true
-    };
+// --- API Helper ---
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
   });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || "Request failed");
+  }
+  return data;
 }
-const htmlSeedInventory = getHtmlSeedInventory();
-let pollTimer = null;
 
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
-// --- Authentication ---
+// --- Session & Auth ---
 async function checkSession() {
-  try {
-    const res = await fetch("/api/session");
-    const data = await res.json();
-    if (data.authenticated) {
-      currentUser = data.user;
-      await showApp();
-    } else {
-      document.getElementById("loginForm").reset();
-      document.getElementById("loginForm").classList.remove("hidden");
-      document.getElementById("registerForm").classList.add("hidden");
-      document.getElementById("loginScreen").classList.remove("hidden");
-      document.getElementById("adminShell").classList.add("hidden");
-      document.getElementById("collegeShell").classList.add("hidden");
-    }
-  } catch (err) {
-    console.error("Session check error:", err);
+  const res = await api("/api/session");
+  if (res.authenticated) {
+    currentUser = res.user;
+    showWorkspace();
+  } else {
+    document.getElementById("loginView").classList.remove("hidden");
+    document.getElementById("appView").classList.add("hidden");
   }
 }
-
 
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const username = document.getElementById("loginUsername").value;            // office/college code (unchanged)
-  const account_username = document.getElementById("loginAccountUsername").value.trim();
-  const password = document.getElementById("loginPassword").value;
-  const errBox = document.getElementById("loginError");
-  const okBox = document.getElementById("loginSuccess");
-  errBox.classList.add("hidden");
-  okBox.classList.add("hidden");
-
+  const err = document.getElementById("loginError");
+  err.textContent = "";
   try {
-    const res = await fetch("/api/login", {
+    await api("/api/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, account_username, password })
+      body: JSON.stringify({
+        username: document.getElementById("usernameInput").value,
+        account_username: document.getElementById("accountUserInput").value,
+        password: document.getElementById("passwordInput").value,
+      }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      errBox.textContent = data.error || "Login failed.";
-      errBox.classList.remove("hidden");
-      return;
-    }
     await checkSession();
-  } catch (err) {
-    errBox.textContent = "Unable to connect to the server. Make sure python app.py is running.";
-    errBox.classList.remove("hidden");
+  } catch (error) {
+    err.textContent = error.message;
   }
 });
 
+// Switch between Sign In and Create Account on the landing card
+document.querySelectorAll(".auth-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const mode = tab.dataset.auth;
+    document.querySelectorAll(".auth-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    document.getElementById("loginForm").classList.toggle("hidden", mode !== "login");
+    document.getElementById("registerForm").classList.toggle("hidden", mode !== "register");
+    document.getElementById("loginError").textContent = "";
+    document.getElementById("registerError").textContent = "";
+    document.getElementById("registerSuccess").textContent = "";
+  });
+});
 
-async function logout() {
-  clearInterval(pollTimer);
-  if (window.stopMessagePolling) window.stopMessagePolling();
-  await fetch("/api/logout", { method: "POST" });
-  currentUser = null;
-  checkSession();
+function toggleAdminCodeField() {
+  const isNsrc = document.getElementById("regEntity").value === "CSU-NSRC";
+  document.getElementById("adminCodeField").classList.toggle("hidden", !isNsrc);
+  document.getElementById("nsrcUnitField").classList.toggle("hidden", !isNsrc);
+  document.getElementById("regAdminCode").required = isNsrc;
+  document.getElementById("regUnit").required = isNsrc;
+  if (!isNsrc) document.getElementById("regAdminCode").value = "";
 }
+document.getElementById("regEntity").addEventListener("change", toggleAdminCodeField);
+toggleAdminCodeField();
 
-
-// --- Portal Routing ---
-async function showApp() {
-  document.getElementById("loginScreen").classList.add("hidden");
-  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
-
-
-  document.getElementById("adminShell").classList.toggle("hidden", !isAdmin);
-  document.getElementById("collegeShell").classList.toggle("hidden", isAdmin);
-
-
-  if (!isAdmin) {
-    document.getElementById("colPortalTitle").textContent = `${currentUser.username} — ${currentUser.college_code}`;
-    document.getElementById("colPortalSubtitle").textContent = currentUser.college_name;
-  } else {
-    switchAdminView("summary");
+document.getElementById("registerForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = document.getElementById("registerError");
+  const ok = document.getElementById("registerSuccess");
+  err.textContent = "";
+  ok.textContent = "";
+  const entity = document.getElementById("regEntity").value;
+  const username = document.getElementById("regUsername").value.trim();
+  try {
+    const res = await api("/api/register", {
+      method: "POST",
+      body: JSON.stringify({
+        full_name: document.getElementById("regName").value,
+        entity,
+        unit: document.getElementById("regUnit").value,
+        username,
+        email: document.getElementById("regEmail").value,
+        password: document.getElementById("regPassword").value,
+        admin_code: document.getElementById("regAdminCode").value,
+      }),
+    });
+    e.target.reset();
+    toggleAdminCodeField();
+    document.querySelector('.auth-tab[data-auth="login"]').click();
+    document.getElementById("usernameInput").value = entity;
+    document.getElementById("accountUserInput").value = username;
+    document.getElementById("loginError").textContent = "";
+    alert(res.message || "Account created. You can sign in now.");
+  } catch (error) {
+    err.textContent = error.message;
   }
+});
 
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  stopMessagePolling();
+  await api("/api/logout", { method: "POST" });
+  currentUser = null;
+  location.reload();
+});
 
-  await loadIncidents();
-  clearInterval(pollTimer);
-  pollTimer = setInterval(refreshDashboard, 15000);
-  if (window.initAccountUi) window.initAccountUi();
-}
+async function showWorkspace() {
+  document.getElementById("loginView").classList.add("hidden");
+  document.getElementById("appView").classList.remove("hidden");
 
+  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+  document.body.classList.toggle("is-admin", isAdmin);
+  document.body.classList.toggle("is-college", !isAdmin);
 
-// --- Admin Left Sidebar View Switcher ---
-function switchAdminView(viewName) {
-  currentAdminView = viewName;
-  document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === viewName);
+  document.getElementById("userRoleLabel").textContent = isAdmin ? "CENTRAL ADMIN" : "COLLEGE FOCAL";
+  document.getElementById("userNameLabel").textContent = currentUser.username;
+  document.getElementById("userSubLabel").textContent = isAdmin
+    ? "CSU NSRC Operations"
+    : currentUser.college_name;
+
+  document.querySelectorAll(".admin-only").forEach((el) => {
+    el.classList.toggle("hidden", !isAdmin);
   });
 
+  document.querySelectorAll(".college-only").forEach((el) => {
+    el.classList.toggle("hidden", isAdmin);
+  });
 
-  const isCollegeView = viewName.startsWith("college-");
-  document.getElementById("adminView-summary").classList.toggle("hidden", viewName !== "summary");
-  document.getElementById("adminView-college").classList.toggle("hidden", !isCollegeView);
-  document.getElementById("adminView-evacuation").classList.toggle("hidden", viewName !== "evacuation");
-  document.getElementById("adminView-donations").classList.toggle("hidden", viewName !== "donations");
-  document.getElementById("adminView-relief").classList.toggle("hidden", viewName !== "relief");
-  document.getElementById("adminView-incidents").classList.toggle("hidden", viewName !== "incidents");
+  // Populate college dropdown for Admin when submitting a student
+  const adminCollegeSel = document.getElementById("studentCollegeSelect");
+  adminCollegeSel.innerHTML = `
+    <option value="1">CAA - College of Agriculture and Agri-Industries</option>
+    <option value="2">CCIS - College of Computing and Information Sciences</option>
+    <option value="3">CED - College of Education</option>
+    <option value="4">CEGS - College of Engineering and Geosciences</option>
+    <option value="5">CHASS - College of Humanities and Social Sciences</option>
+    <option value="6">CMNS - College of Mathematics and Natural Sciences</option>
+    <option value="7">COFES - College of Forestry and Environmental Sciences</option>
+  `;
+  document.getElementById("adminCollegeSelectWrap").classList.toggle("hidden", !isAdmin);
 
-
-  if (isCollegeView) {
-    selectedCollegeCode = viewName.replace("college-", "");
-    renderSpecificCollegeView();
-  }
+  populateAccountSettings();
+  startMessagePolling();
+  await loadIncidents();
 }
 
-
-// --- Incidents Loader ---
-async function loadIncidents() {
-  const res = await fetch("/api/incidents");
-  if (!res.ok) return;
-  allIncidents = await res.json();
-
-
+// --- Account Settings ---
+function populateAccountSettings() {
+  if (!currentUser) return;
   const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
-  const select = document.getElementById(isAdmin ? "adminIncidentSelect" : "colIncidentSelect");
-  const badge = document.getElementById(isAdmin ? "adminIncidentBadge" : "colIncidentBadge");
+  document.getElementById("accountCurrentUser").textContent = currentUser.username;
+  document.getElementById("accountFullName").textContent = currentUser.full_name;
+  document.getElementById("accountUnit").textContent = isAdmin
+    ? "CSU NSRC Central Operations"
+    : `${currentUser.college_code} — ${currentUser.college_name}`;
+  document.getElementById("newUsernameInput").value = currentUser.username;
+}
 
+document.getElementById("changeUsernameForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("usernameMsg");
+  msg.className = "form-feedback";
+  msg.textContent = "";
+  const fd = new FormData(e.target);
+  try {
+    const res = await api("/api/account/username", {
+      method: "PATCH",
+      body: JSON.stringify(Object.fromEntries(fd.entries())),
+    });
+    currentUser.username = res.username;
+    document.getElementById("userNameLabel").textContent = res.username;
+    populateAccountSettings();
+    document.getElementById("usernameConfirmPw").value = "";
+    msg.classList.add("ok");
+    msg.textContent = res.message;
+  } catch (error) {
+    msg.classList.add("err");
+    msg.textContent = error.message;
+  }
+});
 
-  if (allIncidents.length === 0) {
+document.getElementById("changePasswordForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("passwordMsg");
+  msg.className = "form-feedback";
+  msg.textContent = "";
+  const fd = new FormData(e.target);
+  const payload = Object.fromEntries(fd.entries());
+  if (payload.new_password !== payload.confirm_password) {
+    msg.classList.add("err");
+    msg.textContent = "New passwords do not match.";
+    return;
+  }
+  try {
+    const res = await api("/api/account/password", {
+      method: "PATCH",
+      body: JSON.stringify({
+        current_password: payload.current_password,
+        new_password: payload.new_password,
+      }),
+    });
+    e.target.reset();
+    msg.classList.add("ok");
+    msg.textContent = res.message;
+  } catch (error) {
+    msg.classList.add("err");
+    msg.textContent = error.message;
+  }
+});
+
+// --- Navigation ---
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+
+    const sectionId = btn.dataset.section;
+    document.getElementById("pageTitle").textContent = btn.textContent.replace(/\d+$/, "").trim();
+    document.querySelectorAll(".content-section").forEach((sec) => {
+      sec.classList.toggle("active", sec.id === `sec-${sectionId}`);
+    });
+    if (sectionId === "messages") openMessagesView();
+  });
+});
+
+// --- Incidents & Dashboard Refresh ---
+async function loadIncidents() {
+  incidents = await api("/api/incidents");
+  const select = document.getElementById("incidentSelect");
+
+  if (incidents.length === 0) {
+    select.innerHTML = `<option value="">No Active Incidents</option>`;
     activeIncidentId = null;
-    select.innerHTML = `<option value="">-- No Incident Recorded Yet --</option>`;
-    badge.textContent = "No Event";
-    badge.className = "badge badge-closed";
-    await refreshDashboard();
+    renderEmptyDashboard();
     return;
   }
 
-
-  select.innerHTML = allIncidents
-    .map((inc) => `<option value="${inc.incident_id}">${inc.title} (${inc.hazard_type})</option>`)
+  select.innerHTML = incidents
+    .map(
+      (inc) =>
+        `<option value="${inc.incident_id}">${escapeHtml(inc.title)} (${escapeHtml(inc.hazard_type)} - ${escapeHtml(inc.status)})</option>`
+    )
     .join("");
 
-
-  if (!activeIncidentId || !allIncidents.some((i) => i.incident_id === activeIncidentId)) {
-    activeIncidentId = allIncidents[0].incident_id;
+  if (!activeIncidentId || !incidents.some((i) => i.incident_id === activeIncidentId)) {
+    activeIncidentId = incidents[0].incident_id;
   }
   select.value = activeIncidentId;
-
-
-  const chosen = allIncidents.find((i) => i.incident_id === activeIncidentId);
-  if (chosen) {
-    badge.textContent = chosen.status;
-    badge.className = `badge ${chosen.status === "Active" ? "badge-active" : "badge-closed"}`;
-  }
-
-
-  select.onchange = async () => {
-    activeIncidentId = Number(select.value);
-    const inc = allIncidents.find((i) => i.incident_id === activeIncidentId);
-    if (inc) {
-      badge.textContent = inc.status;
-      badge.className = `badge ${inc.status === "Active" ? "badge-active" : "badge-closed"}`;
-    }
-    await refreshDashboard();
-  };
-
-
   await refreshDashboard();
 }
 
+document.getElementById("incidentSelect").addEventListener("change", async (e) => {
+  activeIncidentId = Number(e.target.value);
+  await refreshDashboard();
+});
 
-async function selectIncidentFromTable(incidentId) {
-  activeIncidentId = incidentId;
-  await loadIncidents();
-  switchAdminView("summary");
+function renderEmptyDashboard() {
+  document.getElementById("kpiAffected").textContent = "0";
+  document.getElementById("kpiSubmitted").textContent = "0";
+  document.getElementById("kpiAssisted").textContent = "0";
+  document.getElementById("kpiShelterCap").textContent = "0 / 0";
+  document.getElementById("kpiReliefStock").textContent = "0";
+  document.getElementById("collegeChart").innerHTML = `<p class="muted">No incident recorded yet. Click "+ Record Incident" to begin.</p>`;
+  document.getElementById("overviewCenters").innerHTML = `<p class="muted">No evacuation centers added yet.</p>`;
+  document.getElementById("studentsTableBody").innerHTML = `<tr><td colspan="8" class="muted">No active incident selected.</td></tr>`;
+  document.getElementById("centersGrid").innerHTML = `<p class="muted">No evacuation centers added yet.</p>`;
+  // Keep default seed relief goods rendered accurately
+  renderSeedInventoryOnBoot();
+  document.getElementById("partnersList").innerHTML = `<p class="muted">No partner institutions added yet.</p>`;
+  document.getElementById("transactionsTableBody").innerHTML = `<tr><td colspan="7" class="muted">No relief transactions recorded yet.</td></tr>`;
 }
 
-
-async function closeIncidentById(incidentId) {
-  if (!confirm("Mark this incident as Closed?")) return;
-  const res = await fetch(`/api/incidents/${incidentId}/close`, { method: "PATCH" });
-  if (res.ok) {
-    await loadIncidents();
-  }
-}
-
-
-// --- Refresh Dashboard Data ---
 async function refreshDashboard() {
-  const res = await fetch(`/api/dashboard/${activeIncidentId || 0}`);
-  if (!res.ok) return;
-  dashboardData = await res.json();
-  const dbItems = dashboardData.inventory || [];
-  const dbNames = new Set(dbItems.map((i) => i.item_name.trim().toLowerCase()));
-  const extraHtmlItems = htmlSeedInventory.filter((i) => !dbNames.has(i.item_name.trim().toLowerCase()));
-  dashboardData.inventory = [...extraHtmlItems, ...dbItems];
-
-
-  if (currentUser.role === "CSU_NSRC_ADMIN") {
-    renderAdminPortal();
-  } else {
-    renderCollegePortal();
+  if (!activeIncidentId) {
+    renderEmptyDashboard();
+    return;
   }
+  dashboardData = await api(`/api/dashboard/${activeIncidentId}`);
+  if (!dashboardData.inventory || dashboardData.inventory.length === 0) {
+    dashboardData.inventory = getHtmlSeedInventory();
+  }
+  renderOverview();
+  renderStudentsTable();
+  renderCenters();
+  renderRelief();
 }
 
-
-// =========================================================================
-// RENDER: CSU NSRC CENTRAL ADMIN PORTAL
-// =========================================================================
-function renderAdminPortal() {
-  document.getElementById("navBadgeAll").textContent = dashboardData.students.length;
-  dashboardData.college_stats.forEach((c) => {
-    const el = document.getElementById(`navBadge-${c.college_code}`);
-    if (el) el.textContent = c.total_affected;
+function getHtmlSeedInventory() {
+  const rows = document.querySelectorAll("#invBody tr");
+  return Array.from(rows).map((tr, idx) => {
+    const cells = tr.querySelectorAll("td");
+    const stock = Number(tr.dataset.stock || parseInt(cells[2]?.textContent || "0", 10) || 0);
+    const unit = tr.dataset.unit || (cells[2]?.textContent || "").replace(/[0-9,\s]/g, "").trim() || "units";
+    const reorder = Number(tr.dataset.reorder || 20);
+    return {
+      item_id: Number(tr.dataset.itemId || idx + 1),
+      item_name: cells[0]?.textContent.trim() || `Item ${idx + 1}`,
+      category: cells[1]?.textContent.trim() || "Food",
+      quantity_on_hand: stock,
+      unit,
+      reorder_threshold: reorder,
+      total_received: parseInt(cells[3]?.textContent || String(stock), 10) || stock,
+      total_released: parseInt(cells[4]?.textContent || "0", 10) || 0,
+      date_arrived: tr.dataset.arrived || "2026-12-01",
+      created_at: tr.dataset.inputted || "2026-12-01T08:00:00",
+      inputted_by: "CSU-NSRC",
+      expiration_date: tr.dataset.exp || null,
+      _isHtmlSeed: true,
+    };
   });
-  document.getElementById("navBadgeEvac").textContent = dashboardData.evacuation_centers.length;
-  const incomingTx = dashboardData.transactions.filter((t) => t.tx_type === "IN");
-  document.getElementById("navBadgeDonations").textContent = incomingTx.length;
-  document.getElementById("navBadgeRelief").textContent = dashboardData.inventory.length;
-  document.getElementById("navBadgeIncidents").textContent = allIncidents.length;
-
-
-  const stats = dashboardData.college_stats;
-  const totalAffected = stats.reduce((a, b) => a + b.total_affected, 0);
-  const totalReleased = dashboardData.transactions
-    .filter((t) => t.tx_type === "OUT")
-    .reduce((a, b) => a + (b.quantity || 0), 0);
-  const totalReliefRequests = dashboardData.students.filter((s) => s.impact_type === "Needs Relief").length;
-  const totalIncidents = allIncidents.length;
-  const totalResolved = stats.reduce((a, b) => a + b.resolved, 0);
-
-
-  document.getElementById("kpiTotal").textContent = totalAffected;
-  document.getElementById("kpiReliefGoods").textContent = `${totalReleased} / ${totalReliefRequests}`;
-  document.getElementById("kpiIncidents").textContent = totalIncidents;
-  document.getElementById("kpiResolved").textContent = totalResolved;
-
-
-  document.getElementById("collegeCardsGrid").innerHTML = stats
-    .map(
-      (c) => `
-      <div class="college-box" onclick="switchAdminView('college-${c.college_code}')">
-        <strong>${c.college_code}</strong>
-        <small>${c.college_name}</small>
-        <div class="count">${c.total_affected}</div>
-        <span class="text-sm text-muted">${c.resolved} resolved · ${c.submitted} pending</span>
-      </div>`
-    )
-    .join("");
-
-
-  document.getElementById("stuCollegeId").innerHTML = stats
-    .map((c) => `<option value="${c.college_id}">${c.college_code} — ${c.college_name}</option>`)
-    .join("");
-
-
-  renderSummaryStudentsTable();
-  if (currentAdminView.startsWith("college-")) {
-    renderSpecificCollegeView();
-  }
-  renderEvacuationRecordsView();
-  renderDonationRecordsView();
-  renderReliefGoodsView();
-  renderIncidentsRecordsView();
-  if (window.refreshIncidentSummary) window.refreshIncidentSummary();
 }
 
+// --- Render Overview ---
+function renderOverview() {
+  const { college_stats, students, evacuation_centers, inventory } = dashboardData;
 
-function renderSummaryStudentsTable() {
-  const tbody = document.getElementById("summaryStudentsBody");
-  const query = document.getElementById("searchSummaryStudent").value.toLowerCase();
-
-
-  const filtered = dashboardData.students.filter(
-    (s) =>
-      s.student_id.toLowerCase().includes(query) ||
-      s.full_name.toLowerCase().includes(query) ||
-      s.program.toLowerCase().includes(query) ||
-      s.college_code.toLowerCase().includes(query) ||
-      s.address.toLowerCase().includes(query) ||
-      (s.boarding_house || "").toLowerCase().includes(query)
-  );
-
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" class="text-muted">No affected student records recorded yet.</td></tr>`;
-    return;
-  }
-
-
-  tbody.innerHTML = filtered
-    .map((s) => {
-      const badgeKey = s.current_status.split(" ")[0];
-      return `
-      <tr>
-        <td><strong>${s.college_code}</strong></td>
-        <td><code>${s.student_id}</code></td>
-        <td><strong>${s.full_name}</strong></td>
-        <td>${s.program}</td>
-        <td>${s.address}</td>
-        <td>${s.boarding_house || "—"}</td>
-        <td>${s.contact_number || "—"}</td>
-        <td>${s.impact_type}</td>
-        <td><span class="badge badge-${badgeKey}">${s.current_status}</span></td>
-        <td>${s.center_name || "—"}</td>
-        <td>
-          <button class="btn btn-outline btn-sm" onclick="openCaseModal(${s.record_id})">Update Action</button>
-        </td>
-      </tr>`;
-    })
-    .join("");
-}
-
-
-function renderSpecificCollegeView() {
-  if (!selectedCollegeCode) return;
-  const colInfo = dashboardData.college_stats.find((c) => c.college_code === selectedCollegeCode);
-  if (colInfo) {
-    document.getElementById("specificCollegeTitle").textContent = `${colInfo.college_code} — ${colInfo.college_name}`;
-    document.getElementById("colKpiTotal").textContent = colInfo.total_affected;
-    document.getElementById("colKpiPending").textContent = colInfo.submitted;
-    document.getElementById("colKpiActioned").textContent = colInfo.in_progress + colInfo.sheltered;
-    document.getElementById("colKpiResolved").textContent = colInfo.resolved;
-  }
-  renderSpecificCollegeTable();
-}
-
-
-function renderSpecificCollegeTable() {
-  const tbody = document.getElementById("specificCollegeBody");
-  const query = document.getElementById("searchCollegeStudent").value.toLowerCase();
-
-
-  const filtered = dashboardData.students.filter(
-    (s) =>
-      s.college_code === selectedCollegeCode &&
-      (s.student_id.toLowerCase().includes(query) ||
-        s.full_name.toLowerCase().includes(query) ||
-        s.program.toLowerCase().includes(query) ||
-        s.address.toLowerCase().includes(query) ||
-        (s.boarding_house || "").toLowerCase().includes(query))
-  );
-
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="text-muted">No records submitted under ${selectedCollegeCode} yet.</td></tr>`;
-    return;
-  }
-
-
-  tbody.innerHTML = filtered
-    .map((s) => {
-      const badgeKey = s.current_status.split(" ")[0];
-      return `
-      <tr>
-        <td><code>${s.student_id}</code></td>
-        <td><strong>${s.full_name}</strong></td>
-        <td>${s.program}</td>
-        <td>${s.address}</td>
-        <td>${s.boarding_house || "—"}</td>
-        <td>${s.contact_number || "—"}</td>
-        <td>${s.impact_type}</td>
-        <td><span class="badge badge-${badgeKey}">${s.current_status}</span></td>
-        <td>${s.center_name || "—"}</td>
-        <td>
-          <button class="btn btn-outline btn-sm" onclick="openCaseModal(${s.record_id})">Update Action</button>
-        </td>
-      </tr>`;
-    })
-    .join("");
-}
-
-
-function renderEvacuationRecordsView() {
-  const container = document.getElementById("centersList");
-  if (dashboardData.evacuation_centers.length === 0) {
-    container.innerHTML = `<p class="text-sm text-muted">No evacuation centers recorded yet. Click "+ Add Evacuation Center" to input one.</p>`;
-  } else {
-    container.innerHTML = dashboardData.evacuation_centers
-      .map((c) => {
-        const pct = Math.min(100, Math.round((c.current_occupancy / c.max_capacity) * 100));
-        const avail = c.max_capacity - c.current_occupancy;
-        return `
-        <div class="center-item">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${c.name}</strong>
-            <span class="badge ${c.status === "Open" ? "badge-active" : "badge-Submitted"}">${c.status} (${avail} slots left)</span>
-          </div>
-          <div class="text-sm text-muted">${c.location} · ${c.amenities || "No amenities listed"}</div>
-          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;" class="text-sm">
-            <span>Occupancy: <strong>${c.current_occupancy} / ${c.max_capacity}</strong></span>
-            <div>
-              <button class="btn btn-ghost btn-sm" onclick="adjustOccupancy(${c.center_id}, -1)">-1</button>
-              <button class="btn btn-ghost btn-sm" onclick="adjustOccupancy(${c.center_id}, 1)">+1</button>
-            </div>
-          </div>
-        </div>`;
-      })
-      .join("");
-  }
-
-
-  const shelteredBody = document.getElementById("shelteredStudentsBody");
-  const sheltered = dashboardData.students.filter((s) => s.assigned_center_id);
-  if (sheltered.length === 0) {
-    shelteredBody.innerHTML = `<tr><td colspan="8" class="text-muted">No students assigned to evacuation centers yet.</td></tr>`;
-  } else {
-    shelteredBody.innerHTML = sheltered
-      .map(
-        (s) => `
-        <tr>
-          <td><strong>${s.center_name}</strong></td>
-          <td>${s.college_code}</td>
-          <td><code>${s.student_id}</code></td>
-          <td><strong>${s.full_name}</strong></td>
-          <td>${s.program}</td>
-          <td>${s.contact_number || "—"}</td>
-          <td><span class="badge badge-Assisted">${s.current_status}</span></td>
-          <td><button class="btn btn-outline btn-sm" onclick="openCaseModal(${s.record_id})">Update</button></td>
-        </tr>`
-      )
-      .join("");
-  }
-}
-
-
-function renderDonationRecordsView() {
-  const partnersBody = document.getElementById("partnersTableBody");
-  if (dashboardData.partners.length === 0) {
-    partnersBody.innerHTML = `<tr><td colspan="4" class="text-muted">No partner institutions registered yet.</td></tr>`;
-  } else {
-    partnersBody.innerHTML = dashboardData.partners
-      .map(
-        (p) => `
-        <tr>
-          <td><strong>${p.institution_name}</strong></td>
-          <td>${p.partner_type}</td>
-          <td>${p.contact_person || "—"}</td>
-          <td>${p.contact_details || "—"}</td>
-        </tr>`
-      )
-      .join("");
-  }
-
-
-  const inBody = document.getElementById("incomingDonationsBody");
-  const incoming = dashboardData.transactions.filter((t) => t.tx_type === "IN");
-  if (incoming.length === 0) {
-    inBody.innerHTML = `<tr><td colspan="5" class="text-muted">No external donations recorded for this incident yet.</td></tr>`;
-  } else {
-    inBody.innerHTML = incoming
-      .map(
-        (t) => `
-        <tr>
-          <td><strong>${t.institution_name || "Direct / Walk-in Donor"}</strong></td>
-          <td>${t.item_name}</td>
-          <td><span class="badge badge-active">+${t.quantity} ${t.unit}</span></td>
-          <td>${t.source_or_recipient}</td>
-          <td>${t.recorded_by_name}</td>
-        </tr>`
-      )
-      .join("");
-  }
-}
-
-
-function renderReliefGoodsView() {
-  if (window.renderAdminReliefInventory) {
-    window.renderAdminReliefInventory();
-  }
-
-
-  const outBody = document.getElementById("outgoingReleasesBody");
-  const outgoing = dashboardData.transactions.filter((t) => t.tx_type === "OUT");
-  if (outgoing.length === 0) {
-    outBody.innerHTML = `<tr><td colspan="4" class="text-muted">No relief goods released for this incident yet.</td></tr>`;
-  } else {
-    outBody.innerHTML = outgoing
-      .map(
-        (t) => `
-        <tr>
-          <td><strong>${t.item_name}</strong></td>
-          <td><span class="badge badge-Submitted">-${t.quantity} ${t.unit}</span></td>
-          <td>${t.source_or_recipient}</td>
-          <td>${t.recorded_by_name}</td>
-        </tr>`
-      )
-      .join("");
-  }
-}
-
-
-function renderIncidentsRecordsView() {
-  const tbody = document.getElementById("incidentsTableBody");
-  if (allIncidents.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="text-muted">No calamity or incident events recorded yet. Click "+ Record New Incident" to create one.</td></tr>`;
-    return;
-  }
-
-
-  tbody.innerHTML = allIncidents
-    .map(
-      (inc) => `
-      <tr>
-        <td><strong>${inc.title}</strong></td>
-        <td>${inc.hazard_type}</td>
-        <td>${inc.incident_date || "—"}</td>
-        <td><strong>${inc.student_count}</strong></td>
-        <td><span class="badge ${inc.status === "Active" ? "badge-active" : "badge-closed"}">${inc.status}</span></td>
-        <td>
-          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
-            <button class="btn btn-outline btn-sm" onclick="selectIncidentFromTable(${inc.incident_id})">View Dashboard</button>
-            <button class="btn btn-gold btn-sm" onclick="exportAftermathReport(${inc.incident_id})">Export CSV</button>
-            ${
-              inc.status === "Active"
-                ? `<button class="btn btn-ghost btn-sm" onclick="closeIncidentById(${inc.incident_id})">Close Event</button>`
-                : ""
-            }
-          </div>
-        </td>
-      </tr>`
-    )
-    .join("");
-}
-
-
-// =========================================================================
-// RENDER: COLLEGE FOCAL PORTAL (NO MENU BAR — SUBMIT & UPDATE ONLY)
-// =========================================================================
-function renderCollegePortal() {
-  const students = dashboardData.students;
   const totalAffected = students.length;
-  const totalReleased = dashboardData.transactions
-    .filter((t) => t.tx_type === "OUT")
-    .reduce((a, b) => a + (b.quantity || 0), 0);
-  const collegeRequests = students.filter((s) => s.impact_type === "Needs Relief").length;
-  const evacuatedCount = students.filter((s) => s.assigned_center_id || s.current_status === "Assisted / Sheltered").length;
-  const totalResolved = students.filter((s) => s.current_status === "Resolved").length;
+  const submitted = students.filter((s) => s.current_status === "Submitted").length;
+  const assisted = students.filter((s) =>
+    ["Action in Progress", "Assisted / Sheltered", "Resolved"].includes(s.current_status)
+  ).length;
 
+  const totalCap = evacuation_centers.reduce((sum, c) => sum + c.max_capacity, 0);
+  const totalOcc = evacuation_centers.reduce((sum, c) => sum + c.current_occupancy, 0);
+  const totalStock = inventory.reduce((sum, i) => sum + i.quantity_on_hand, 0);
 
-  document.getElementById("myColTotal").textContent = totalAffected;
-  document.getElementById("myColReliefGoods").textContent = `${totalReleased} / ${collegeRequests}`;
-  document.getElementById("myColEvacuation").textContent = evacuatedCount;
-  document.getElementById("myColResolved").textContent = totalResolved;
+  document.getElementById("kpiAffected").textContent = totalAffected;
+  document.getElementById("kpiSubmitted").textContent = submitted;
+  document.getElementById("kpiAssisted").textContent = assisted;
+  document.getElementById("kpiShelterCap").textContent = `${totalOcc} / ${totalCap}`;
+  document.getElementById("kpiReliefStock").textContent = totalStock.toLocaleString();
 
+  // College Breakdown Bar Chart
+  const maxCollege = Math.max(1, ...college_stats.map((c) => c.total_affected));
+  document.getElementById("collegeChart").innerHTML = college_stats
+    .map((c) => {
+      const pct = Math.round((c.total_affected / maxCollege) * 100);
+      return `
+        <div class="bar-row">
+          <div class="bar-label">
+            <span><strong>${escapeHtml(c.college_code)}</strong> &mdash; ${escapeHtml(c.college_name)}</span>
+            <strong>${c.total_affected} students</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
 
-  renderCollegePortalTable();
-  if (window.renderCollegeInventory) window.renderCollegeInventory();
-  if (window.refreshIncidentSummary) window.refreshIncidentSummary();
+  // Overview Evacuation Centers
+  document.getElementById("overviewCenters").innerHTML = evacuation_centers.length
+    ? evacuation_centers
+        .map((c) => {
+          const pct = Math.min(100, Math.round((c.current_occupancy / c.max_capacity) * 100));
+          return `
+            <div class="list-item">
+              <div>
+                <strong>${escapeHtml(c.name)}</strong>
+                <div class="muted" style="font-size:0.8rem">${escapeHtml(c.location)}</div>
+              </div>
+              <div style="text-align:right">
+                <span class="status-pill status-${c.status.replace(/\s+/g, "-")}">${escapeHtml(c.status)}</span>
+                <div style="font-size:0.82rem;margin-top:4px">${c.current_occupancy} / ${c.max_capacity} (${pct}%)</div>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<p class="muted">No evacuation centers configured yet.</p>`;
 }
 
+// --- Render Affected Students ---
+function renderStudentsTable() {
+  const query = document.getElementById("studentSearch").value.toLowerCase();
+  const collegeVal = document.getElementById("collegeFilter").value;
+  const statusVal = document.getElementById("statusFilter").value;
+  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
 
-function renderCollegePortalTable() {
-  const tbody = document.getElementById("myCollegeRecordsBody");
-  const query = document.getElementById("searchMyCollegeRecords").value.toLowerCase();
-
-
-  const filtered = dashboardData.students.filter(
-    (s) =>
+  const filtered = dashboardData.students.filter((s) => {
+    const matchText =
       s.student_id.toLowerCase().includes(query) ||
       s.full_name.toLowerCase().includes(query) ||
-      s.program.toLowerCase().includes(query) ||
       s.address.toLowerCase().includes(query) ||
-      (s.boarding_house || "").toLowerCase().includes(query)
-  );
+      (s.boarding_house || "").toLowerCase().includes(query);
+    const matchCollege = !isAdmin || collegeVal === "ALL" || s.college_code === collegeVal;
+    const matchStatus = statusVal === "ALL" || s.current_status === statusVal;
+    return matchText && matchCollege && matchStatus;
+  });
 
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="text-muted">No submitted records for ${currentUser.college_code} under this event yet.</td></tr>`;
+  const tbody = document.getElementById("studentsTableBody");
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="muted">No student records match the current filters.</td></tr>`;
     return;
   }
 
-
   tbody.innerHTML = filtered
     .map((s) => {
-      const badgeKey = s.current_status.split(" ")[0];
+      const statusClass = "status-" + s.current_status.replace(/[^a-zA-Z]/g, "-");
+      const bhHtml = s.boarding_house
+        ? `<div class="muted" style="font-size:0.78rem">BH/Dorm: ${escapeHtml(s.boarding_house)}</div>`
+        : "";
       return `
-      <tr>
-        <td><code>${s.student_id}</code></td>
-        <td><strong>${s.full_name}</strong></td>
-        <td>${s.program}</td>
-        <td>${s.address}</td>
-        <td>${s.boarding_house || "—"}</td>
-        <td>${s.contact_number || "—"}</td>
-        <td>${s.impact_type}</td>
-        <td><span class="badge badge-${badgeKey}">${s.current_status}</span></td>
-        <td>${s.center_name || "—"}</td>
-        <td>
-          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" onclick="openEditStudentModal(${s.record_id})">Update Data</button>
-            <button class="btn btn-outline btn-sm" onclick="openCaseModal(${s.record_id})">NSRC Logs</button>
-          </div>
-        </td>
-      </tr>`;
+        <tr>
+          <td><strong>${escapeHtml(s.student_id)}</strong></td>
+          <td>
+            <strong>${escapeHtml(s.full_name)}</strong>
+            <div class="muted" style="font-size:0.78rem">${escapeHtml(s.program)}</div>
+          </td>
+          <td><strong>${escapeHtml(s.college_code)}</strong></td>
+          <td>
+            ${escapeHtml(s.address)}
+            ${bhHtml}
+            <div class="muted" style="font-size:0.78rem">${escapeHtml(s.contact_number || "No contact")}</div>
+          </td>
+          <td>${escapeHtml(s.impact_type)}</td>
+          <td>${escapeHtml(s.center_name || "Unassigned")}</td>
+          <td><span class="status-pill ${statusClass}">${escapeHtml(s.current_status)}</span></td>
+          <td>
+            <div class="btn-row">
+              <button class="btn-outline" style="padding:5px 9px;font-size:0.78rem" onclick="openEditStudent(${s.record_id})">Edit</button>
+              <button class="btn-outline" style="padding:5px 9px;font-size:0.78rem" onclick="viewLogs(${s.record_id}, '${escapeHtml(s.full_name)}')">History</button>
+              ${
+                isAdmin
+                  ? `<button class="btn-primary" style="padding:5px 9px;font-size:0.78rem" onclick="openUpdateCase(${s.record_id})">Update</button>`
+                  : ""
+              }
+            </div>
+          </td>
+        </tr>
+      `;
     })
     .join("");
 }
 
+document.getElementById("studentSearch").addEventListener("input", renderStudentsTable);
+document.getElementById("collegeFilter").addEventListener("change", renderStudentsTable);
+document.getElementById("statusFilter").addEventListener("change", renderStudentsTable);
 
-// =========================================================================
-// KPI CARD CLICK DRILL-DOWN MODALS (COLLEGE & ADMIN)
-// =========================================================================
-function openCollegeKpiModal(type) {
-  const titleEl = document.getElementById("kpiModalTitle");
-  const bodyEl = document.getElementById("kpiModalBody");
-  const students = dashboardData.students;
-  const activeInc = allIncidents.find((i) => i.incident_id === activeIncidentId);
-  const incLabel = activeInc ? `${activeInc.title} (${activeInc.hazard_type})` : "Selected Event";
+// --- Render Evacuation Centers ---
+function renderCenters() {
+  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+  const grid = document.getElementById("centersGrid");
 
-
-  if (type === "students") {
-    titleEl.textContent = `${currentUser.college_code} — Affected Students (Name & ID Number)`;
-    if (students.length === 0) {
-      bodyEl.innerHTML = `<p class="text-muted text-sm">No affected students recorded for ${currentUser.college_code} yet.</p>`;
-    } else {
-      bodyEl.innerHTML = `
-        <div class="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th>Student ID</th>
-                <th>Full Name</th>
-                <th>Program</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${students
-                .map(
-                  (s) => `
-                  <tr>
-                    <td><code>${s.student_id}</code></td>
-                    <td><strong>${s.full_name}</strong></td>
-                    <td>${s.program}</td>
-                    <td>${s.current_status}</td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
-    }
-  } else if (type === "relief") {
-    titleEl.textContent = `${currentUser.college_code} — Relief Goods, Requests & Releases`;
-    const reqStudents = students.filter((s) => s.impact_type === "Needs Relief");
-    const releases = dashboardData.transactions.filter((t) => t.tx_type === "OUT");
-    const items = dashboardData.inventory;
-
-
-    bodyEl.innerHTML = `
-      <h4 class="sub-heading" style="margin-top:0;">Available Relief Goods Stock</h4>
-      <div class="table-responsive" style="margin-bottom:1rem;">
-        <table>
-          <thead><tr><th>Item</th><th>Category</th><th>Available Stock</th></tr></thead>
-          <tbody>
-            ${
-              items.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief items recorded in NSRC inventory yet.</td></tr>`
-                : items.map((i) => `<tr><td><strong>${i.item_name}</strong></td><td>${i.category}</td><td>${i.quantity_on_hand} ${i.unit}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>
-
-
-      <h4 class="sub-heading">${currentUser.college_code} Relief Requests (${reqStudents.length})</h4>
-      <div class="table-responsive" style="margin-bottom:1rem;">
-        <table>
-          <thead><tr><th>Student ID</th><th>Full Name</th><th>Status</th></tr></thead>
-          <tbody>
-            ${
-              reqStudents.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief requests from ${currentUser.college_code} yet.</td></tr>`
-                : reqStudents.map((s) => `<tr><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.current_status}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>
-
-
-      <h4 class="sub-heading">Relief Goods Released (${releases.length})</h4>
-      <div class="table-responsive">
-        <table>
-          <thead><tr><th>Relief Item</th><th>Quantity Released</th><th>Recipient</th></tr></thead>
-          <tbody>
-            ${
-              releases.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief goods released yet.</td></tr>`
-                : releases.map((r) => `<tr><td><strong>${r.item_name}</strong></td><td>${r.quantity} ${r.unit}</td><td>${r.source_or_recipient}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>`;
-  } else if (type === "evacuation") {
-    titleEl.textContent = `${currentUser.college_code} — Evacuation Centers & Sheltered Students`;
-    const centers = dashboardData.evacuation_centers;
-    const shelteredStudents = students.filter((s) => s.assigned_center_id || s.current_status === "Assisted / Sheltered");
-
-
-    bodyEl.innerHTML = `
-      <h4 class="sub-heading" style="margin-top:0;">Evacuation Centers &amp; Student Counts</h4>
-      <div class="table-responsive" style="margin-bottom:1rem;">
-        <table>
-          <thead><tr><th>Evacuation Center</th><th>Location</th><th>${currentUser.college_code} Students</th><th>Total Occupancy</th><th>Status</th></tr></thead>
-          <tbody>
-            ${
-              centers.length === 0
-                ? `<tr><td colspan="5" class="text-muted">No evacuation centers recorded yet.</td></tr>`
-                : centers
-                    .map((c) => {
-                      const myCount = students.filter((s) => s.assigned_center_id === c.center_id).length;
-                      return `<tr>
-                        <td><strong>${c.name}</strong></td>
-                        <td>${c.location}</td>
-                        <td><strong>${myCount}</strong></td>
-                        <td>${c.current_occupancy} / ${c.max_capacity}</td>
-                        <td>${c.status}</td>
-                      </tr>`;
-                    })
-                    .join("")
-            }
-          </tbody>
-        </table>
-      </div>
-
-
-      <h4 class="sub-heading">Sheltered Students from ${currentUser.college_code} (${shelteredStudents.length})</h4>
-      <div class="table-responsive">
-        <table>
-          <thead><tr><th>Student ID</th><th>Full Name</th><th>Assigned Evacuation Center</th></tr></thead>
-          <tbody>
-            ${
-              shelteredStudents.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No students from ${currentUser.college_code} assigned to an evacuation center yet.</td></tr>`
-                : shelteredStudents.map((s) => `<tr><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.center_name || "Sheltered"}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>`;
-  } else if (type === "resolved") {
-    titleEl.textContent = `${currentUser.college_code} — Resolved Reports`;
-    const resolvedList = students.filter((s) => s.current_status === "Resolved");
-    if (resolvedList.length === 0) {
-      bodyEl.innerHTML = `<p class="text-muted text-sm">No resolved student reports for ${currentUser.college_code} yet.</p>`;
-    } else {
-      bodyEl.innerHTML = `
-        <div class="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th>Student ID</th>
-                <th>Full Name</th>
-                <th>Incident / Event</th>
-                <th>Impact Reported</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${resolvedList
-                .map(
-                  (s) => `
-                  <tr>
-                    <td><code>${s.student_id}</code></td>
-                    <td><strong>${s.full_name}</strong></td>
-                    <td>${incLabel}</td>
-                    <td>${s.impact_type}</td>
-                    <td><span class="badge badge-Resolved">Resolved</span></td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
-    }
-  }
-
-
-  openModal("modalKpiDetail");
-}
-
-
-function openAdminKpiModal(type) {
-  const titleEl = document.getElementById("kpiModalTitle");
-  const bodyEl = document.getElementById("kpiModalBody");
-  const students = dashboardData.students;
-  const activeInc = allIncidents.find((i) => i.incident_id === activeIncidentId);
-  const incLabel = activeInc ? `${activeInc.title} (${activeInc.hazard_type})` : "Selected Event";
-
-
-  if (type === "students") {
-    titleEl.textContent = "All Affected Students (Name, ID, College & Program)";
-    if (students.length === 0) {
-      bodyEl.innerHTML = `<p class="text-muted text-sm">No affected students recorded yet.</p>`;
-    } else {
-      bodyEl.innerHTML = `
-        <div class="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th>Student ID</th>
-                <th>Full Name</th>
-                <th>College</th>
-                <th>Program</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${students
-                .map(
-                  (s) => `
-                  <tr>
-                    <td><code>${s.student_id}</code></td>
-                    <td><strong>${s.full_name}</strong></td>
-                    <td><strong>${s.college_code}</strong></td>
-                    <td>${s.program}</td>
-                    <td>${s.current_status}</td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
-    }
-  } else if (type === "relief") {
-    titleEl.textContent = "Relief Goods — Released Over Requests";
-    const reqStudents = students.filter((s) => s.impact_type === "Needs Relief");
-    const releases = dashboardData.transactions.filter((t) => t.tx_type === "OUT");
-    const totalReleasedQty = releases.reduce((a, b) => a + (b.quantity || 0), 0);
-
-
-    bodyEl.innerHTML = `
-      <div class="summary-box">
-        <strong>Summary Ratio:</strong> ${totalReleasedQty} released / ${reqStudents.length} student relief requests
-      </div>
-      <h4 class="sub-heading">Relief Goods Released (${releases.length})</h4>
-      <div class="table-responsive" style="margin-bottom:1rem;">
-        <table>
-          <thead><tr><th>Item</th><th>Quantity Released</th><th>Recipient</th></tr></thead>
-          <tbody>
-            ${
-              releases.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief goods released yet.</td></tr>`
-                : releases.map((r) => `<tr><td><strong>${r.item_name}</strong></td><td>${r.quantity} ${r.unit}</td><td>${r.source_or_recipient}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>
-      <h4 class="sub-heading">Students Requesting Relief (${reqStudents.length})</h4>
-      <div class="table-responsive">
-        <table>
-          <thead><tr><th>College</th><th>Student ID</th><th>Full Name</th><th>Status</th></tr></thead>
-          <tbody>
-            ${
-              reqStudents.length === 0
-                ? `<tr><td colspan="4" class="text-muted">No students requesting relief yet.</td></tr>`
-                : reqStudents.map((s) => `<tr><td><strong>${s.college_code}</strong></td><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.current_status}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>`;
-  } else if (type === "incidents") {
-    titleEl.textContent = "Recorded Calamities & Incidents";
-    if (allIncidents.length === 0) {
-      bodyEl.innerHTML = `<p class="text-muted text-sm">No incidents recorded yet.</p>`;
-    } else {
-      bodyEl.innerHTML = `
-        <div class="table-responsive">
-          <table>
-            <thead><tr><th>Incident Title</th><th>Hazard Type</th><th>Affected Students</th><th>Status</th></tr></thead>
-            <tbody>
-              ${allIncidents
-                .map(
-                  (inc) => `
-                  <tr>
-                    <td><strong>${inc.title}</strong></td>
-                    <td>${inc.hazard_type}</td>
-                    <td>${inc.student_count}</td>
-                    <td>${inc.status}</td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
-    }
-  } else if (type === "resolved") {
-    titleEl.textContent = "Resolved Student Reports";
-    const resolvedList = students.filter((s) => s.current_status === "Resolved");
-    if (resolvedList.length === 0) {
-      bodyEl.innerHTML = `<p class="text-muted text-sm">No resolved cases yet.</p>`;
-    } else {
-      bodyEl.innerHTML = `
-        <div class="table-responsive">
-          <table>
-            <thead><tr><th>College</th><th>Student ID</th><th>Full Name</th><th>Incident</th><th>Impact</th></tr></thead>
-            <tbody>
-              ${resolvedList
-                .map(
-                  (s) => `
-                  <tr>
-                    <td><strong>${s.college_code}</strong></td>
-                    <td><code>${s.student_id}</code></td>
-                    <td><strong>${s.full_name}</strong></td>
-                    <td>${incLabel}</td>
-                    <td>${s.impact_type}</td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
-    }
-  }
-
-
-  openModal("modalKpiDetail");
-}
-
-
-// Direct College Submission Form
-document.getElementById("collegeDirectStudentForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const errBox = document.getElementById("colDirectFormError");
-  const okBox = document.getElementById("colDirectFormSuccess");
-  errBox.classList.add("hidden");
-  okBox.classList.add("hidden");
-
-
-  if (!activeIncidentId) {
-    errBox.textContent = "No active event is currently open. Please wait for CSU NSRC Admin to record an event.";
-    errBox.classList.remove("hidden");
+  if (!dashboardData.evacuation_centers.length) {
+    grid.innerHTML = `<p class="muted">No evacuation centers recorded yet.</p>`;
     return;
   }
 
+  grid.innerHTML = dashboardData.evacuation_centers
+    .map((c) => {
+      const pct = Math.min(100, Math.round((c.current_occupancy / c.max_capacity) * 100));
+      return `
+        <div class="center-card">
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
+            <div>
+              <h4 style="margin-bottom:2px">${escapeHtml(c.name)}</h4>
+              <span class="muted" style="font-size:0.82rem">${escapeHtml(c.location)}</span>
+            </div>
+            <span class="status-pill status-${c.status.replace(/\s+/g, "-")}">${escapeHtml(c.status)}</span>
+          </div>
+          <div style="margin:12px 0 6px;font-size:0.85rem">
+            Occupancy: <strong>${c.current_occupancy} / ${c.max_capacity}</strong> (${pct}%)
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${pct}%;background:${pct >= 85 ? "#b91c1c" : "#0b4f2f"}"></div>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin-top:10px">${escapeHtml(c.amenities || "Standard shelter facilities")}</p>
+          ${
+            isAdmin
+              ? `<div class="btn-row" style="margin-top:12px">
+                  <button class="btn-outline" style="padding:5px 10px;font-size:0.78rem" onclick="adjustOccupancy(${c.center_id}, -1)">-1 Occupant</button>
+                  <button class="btn-outline" style="padding:5px 10px;font-size:0.78rem" onclick="adjustOccupancy(${c.center_id}, 1)">+1 Occupant</button>
+                </div>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+}
 
-  const payload = Object.fromEntries(new FormData(e.target).entries());
-  payload.incident_id = activeIncidentId;
+async function adjustOccupancy(centerId, delta) {
+  try {
+    await api(`/api/centers/${centerId}/occupancy`, {
+      method: "PATCH",
+      body: JSON.stringify({ delta }),
+    });
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
+  }
+}
 
+// --- Render Relief Goods, Expiration Calendar & Partners ---
+let openCalItemId = null;
+let calViewDate = new Date();
 
-  const res = await fetch("/api/students", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+function toYMD(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function parseYMD(ymdStr) {
+  if (!ymdStr) return null;
+  const clean = String(ymdStr).slice(0, 10);
+  const parts = clean.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+function formatInputTimestamp(rawTs) {
+  if (!rawTs) return "Not recorded";
+  const dt = new Date(rawTs);
+  if (isNaN(dt.getTime())) return String(rawTs);
+  return dt.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   });
-  const data = await res.json();
-  if (!res.ok) {
-    errBox.textContent = data.error;
-    errBox.classList.remove("hidden");
-    return;
+}
+
+function getArrivedYMD(item) {
+  if (item.date_arrived) return String(item.date_arrived).slice(0, 10);
+  if (item.last_received_at) {
+    const dt = new Date(item.last_received_at);
+    if (!isNaN(dt.getTime())) return toYMD(dt);
+  }
+  if (item.created_at) {
+    const dt = new Date(item.created_at);
+    if (!isNaN(dt.getTime())) return toYMD(dt);
+  }
+  return toYMD(new Date());
+}
+
+function getExpiryStatus(expStr) {
+  if (!expStr) {
+    return { label: "No expiry set", badgeClass: "badge-none", badgeText: "Set Date" };
+  }
+  const exp = parseYMD(expStr);
+  if (!exp) {
+    return { label: "No expiry set", badgeClass: "badge-none", badgeText: "Set Date" };
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  exp.setHours(0, 0, 0, 0);
+
+  const diffDays = Math.round((exp - today) / (1000 * 60 * 60 * 24));
+  const label = exp.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+
+  if (diffDays < 0) {
+    return { label, badgeClass: "badge-expired", badgeText: "Expired" };
+  }
+  if (diffDays === 0) {
+    return { label, badgeClass: "badge-expiring", badgeText: "Expires today" };
+  }
+  if (diffDays <= 14) {
+    return { label, badgeClass: "badge-expiring", badgeText: `Expires in ${diffDays}d` };
+  }
+  return { label, badgeClass: "badge-valid", badgeText: "Valid" };
+}
+
+function renderCollegeInventory() {
+  const tbody = document.getElementById("invBody");
+  if (!tbody) return;
+  const list = (dashboardData && dashboardData.inventory) || getHtmlSeedInventory();
+
+  tbody.innerHTML = list
+    .map((i) => {
+      const low = i.quantity_on_hand <= i.reorder_threshold;
+      const exp = getExpiryStatus(i.expiration_date);
+      const stockOnHand = Number(i.quantity_on_hand ?? 0);
+      const received = i.total_received ?? stockOnHand;
+      const released = i.total_released ?? 0;
+      const inputtedDisplay = formatInputTimestamp(i.created_at || i.last_received_at);
+      const inputtedBy = i.inputted_by ? `<div class="muted" style="font-size:0.74rem">by ${escapeHtml(i.inputted_by)}</div>` : "";
+      const expHtml = i.expiration_date
+        ? `${escapeHtml(exp.label)} <span class="badge ${exp.badgeClass}">${escapeHtml(exp.badgeText)}</span>`
+        : `<span class="muted">Not set</span>`;
+      return `
+        <tr data-item-id="${i.item_id}" data-arrived="${escapeHtml(getArrivedYMD(i))}" data-inputted="${escapeHtml(i.created_at || "")}" data-exp="${escapeHtml(i.expiration_date || "")}" data-stock="${stockOnHand}" data-unit="${escapeHtml(i.unit)}" data-reorder="${i.reorder_threshold}">
+          <td><strong>${escapeHtml(i.item_name)}</strong></td>
+          <td>${escapeHtml(i.category)}</td>
+          <td><strong>${stockOnHand} ${escapeHtml(i.unit)}</strong></td>
+          <td>${received} ${escapeHtml(i.unit)}</td>
+          <td>${released} ${escapeHtml(i.unit)}</td>
+          <td>
+            <span>${escapeHtml(inputtedDisplay)}</span>
+            ${inputtedBy}
+          </td>
+          <td>${expHtml}</td>
+          <td><span class="status-pill ${low ? "status-Submitted" : "status-Resolved"}">${low ? "Low Stock" : "In Stock"}</span></td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderAdminReliefInventory() {
+  const tbody = document.getElementById("inventoryTableBody");
+  if (!tbody) return;
+  const list = (dashboardData && dashboardData.inventory) || getHtmlSeedInventory();
+
+  tbody.innerHTML = list
+    .map((i) => {
+      const low = i.quantity_on_hand <= i.reorder_threshold;
+      const exp = getExpiryStatus(i.expiration_date);
+      const arrivedYmd = getArrivedYMD(i);
+      const arrivedDt = parseYMD(arrivedYmd);
+      const arrivedLabel = arrivedDt
+        ? arrivedDt.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })
+        : arrivedYmd;
+      const inputtedDisplay = formatInputTimestamp(i.created_at || i.last_received_at);
+      const inputtedBy = i.inputted_by ? `<div class="muted" style="font-size:0.74rem">by ${escapeHtml(i.inputted_by)}</div>` : "";
+      return `
+        <tr data-item-id="${i.item_id}" data-arrived="${escapeHtml(arrivedYmd)}" data-inputted="${escapeHtml(i.created_at || "")}" data-exp="${escapeHtml(i.expiration_date || "")}" data-stock="${i.quantity_on_hand}" data-unit="${escapeHtml(i.unit)}" data-reorder="${i.reorder_threshold}">
+          <td><strong>${escapeHtml(i.item_name)}</strong></td>
+          <td>${escapeHtml(i.category)}</td>
+          <td><strong>${i.quantity_on_hand} ${escapeHtml(i.unit)}</strong></td>
+          <td>
+            <span>${escapeHtml(inputtedDisplay)}</span>
+            ${inputtedBy}
+          </td>
+          <td>${escapeHtml(arrivedLabel)}</td>
+          <td class="exp-cell">
+            <button type="button" class="exp-trigger" data-exp-item="${i.item_id}" title="Click to view or set expiration date">
+              <span class="exp-date-text">${escapeHtml(exp.label)}</span>
+              <span class="badge ${exp.badgeClass}">${escapeHtml(exp.badgeText)}</span>
+              <span class="exp-cal-icon">&#128197;</span>
+            </button>
+          </td>
+          <td><span class="status-pill ${low ? "status-Submitted" : "status-Resolved"}">${low ? "Low Stock" : "In Stock"}</span></td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderSeedInventoryOnBoot() {
+  renderCollegeInventory();
+  renderAdminReliefInventory();
+}
+
+function buildAdminMiniCalendarHtml(item) {
+  const y = calViewDate.getFullYear();
+  const mo = calViewDate.getMonth();
+  const arrivedYmd = getArrivedYMD(item);
+  const arrivedDate = parseYMD(arrivedYmd);
+  const arrivedLabel = arrivedDate
+    ? arrivedDate.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })
+    : arrivedYmd;
+  const selectedYmd = item.expiration_date ? String(item.expiration_date).slice(0, 10) : "";
+  const todayObj = new Date();
+  todayObj.setHours(0, 0, 0, 0);
+  const todayYmd = toYMD(todayObj);
+
+  const monthNames = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+  ];
+  const minYear = Math.min(todayObj.getFullYear() - 2, arrivedDate ? arrivedDate.getFullYear() - 1 : todayObj.getFullYear() - 2);
+  const maxYear = Math.max(todayObj.getFullYear() + 6, selectedYmd ? Number(selectedYmd.slice(0, 4)) + 2 : todayObj.getFullYear() + 6);
+
+  const monthOptionsHtml = monthNames
+    .map((name, idx) => `<option value="${idx}" ${idx === mo ? "selected" : ""}>${name}</option>`)
+    .join("");
+
+  let yearOptionsHtml = "";
+  for (let yr = minYear; yr <= maxYear; yr++) {
+    yearOptionsHtml += `<option value="${yr}" ${yr === y ? "selected" : ""}>${yr}</option>`;
   }
 
+  // Accurate first weekday (0=Sun..6=Sat) & total days in target month
+  const firstDay = new Date(y, mo, 1).getDay();
+  const daysInMonth = new Date(y, mo + 1, 0).getDate();
+  const totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
 
-  e.target.reset();
-  okBox.textContent = "Report submitted and recorded in the CSU NSRC database.";
-  okBox.classList.remove("hidden");
-  await refreshDashboard();
+  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    .map((d) => `<div class="exp-cal-dow">${d}</div>`)
+    .join("");
+
+  let cells = "";
+  for (let i = 0; i < totalCells; i++) {
+    const d = new Date(y, mo, 1 - firstDay + i);
+    const ymd = toYMD(d);
+    const isOther = d.getMonth() !== mo;
+    const isSelected = ymd === selectedYmd;
+    const isToday = ymd === todayYmd;
+    const isArrived = ymd === arrivedYmd;
+    const isBeforeArrival = arrivedYmd && ymd < arrivedYmd;
+    const cls = [
+      "exp-cal-day",
+      isOther ? "is-other-month" : "",
+      isSelected ? "is-selected" : "",
+      isToday ? "is-today" : "",
+      isArrived ? "is-arrived" : "",
+      isBeforeArrival ? "is-disabled" : "",
+    ].filter(Boolean).join(" ");
+
+    const dayTitle = isBeforeArrival
+      ? `Before arrival at NSRC (${arrivedLabel})`
+      : isArrived
+      ? `Arrived at NSRC (${arrivedLabel}) - Click to set expiration`
+      : isToday
+      ? `Today (${ymd}) - Click to set expiration`
+      : `Select ${ymd}`;
+
+    cells += `<button type="button" class="${cls}" data-exp-date="${ymd}" ${isBeforeArrival ? "disabled" : ""} title="${escapeHtml(dayTitle)}">${d.getDate()}</button>`;
+  }
+
+  const inputtedDisplay = formatInputTimestamp(item.created_at || item.last_received_at);
+
+  return `
+    <div class="exp-cal-top">
+      <strong class="exp-cal-item-title">${escapeHtml(item.item_name)}</strong>
+      <div class="exp-cal-meta">
+        <span>Stock on Hand: <strong>${item.quantity_on_hand} ${escapeHtml(item.unit)}</strong></span>
+        <span>Arrived: <strong>${escapeHtml(arrivedLabel)}</strong></span>
+      </div>
+      <div class="exp-cal-meta" style="margin-top:2px">
+        <span>Inputted: <strong>${escapeHtml(inputtedDisplay)}</strong></span>
+      </div>
+    </div>
+    <div class="exp-cal-head">
+      <button type="button" class="exp-cal-nav" data-exp-nav="-1" title="Previous month" aria-label="Previous month">&lsaquo; Prev</button>
+      <div class="exp-cal-selects">
+        <select class="exp-cal-select" data-exp-month-select aria-label="Select month">${monthOptionsHtml}</select>
+        <select class="exp-cal-select" data-exp-year-select aria-label="Select year">${yearOptionsHtml}</select>
+      </div>
+      <button type="button" class="exp-cal-nav" data-exp-nav="1" title="Next month" aria-label="Next month">Next &rsaquo;</button>
+    </div>
+    <div class="exp-cal-quickbar">
+      <button type="button" class="exp-cal-jump" data-exp-jump="today">Jump to Today</button>
+      <button type="button" class="exp-cal-jump" data-exp-jump="arrived">Arrival Month</button>
+    </div>
+    <div class="exp-cal-grid">
+      ${dayNames}
+      ${cells}
+    </div>
+    <div class="exp-cal-legend">
+      <span><i class="dot dot-today"></i>Today</span>
+      <span><i class="dot dot-arrived"></i>Arrived</span>
+      <span><i class="dot dot-selected"></i>Expiry</span>
+    </div>
+    <div class="exp-cal-foot">
+      <button type="button" class="exp-cal-clear" data-exp-clear="1">Clear Expiration</button>
+      <button type="button" class="exp-cal-close" data-exp-close="1">Close</button>
+    </div>
+  `;
+}
+
+function closeExpCalendar() {
+  openCalItemId = null;
+  document.getElementById("expCalendarPopover").classList.add("hidden");
+}
+
+function openExpCalendar(itemId, anchorEl) {
+  const item = (dashboardData?.inventory || getHtmlSeedInventory()).find((i) => i.item_id === itemId);
+  if (!item) return;
+
+  openCalItemId = itemId;
+  const parsedExp = parseYMD(item.expiration_date);
+  calViewDate = parsedExp || new Date();
+  calViewDate.setDate(1);
+
+  const pop = document.getElementById("expCalendarPopover");
+  pop.innerHTML = buildAdminMiniCalendarHtml(item);
+  pop.classList.remove("hidden");
+
+  const rect = anchorEl.getBoundingClientRect();
+  const popW = 296;
+  const popH = pop.offsetHeight || 360;
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const top = rect.bottom + popH + 8 > window.innerHeight
+    ? Math.max(12, rect.top - popH - 6)
+    : rect.bottom + 6;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+async function saveItemExpiration(itemId, newDate) {
+  const list = (dashboardData && dashboardData.inventory) || getHtmlSeedInventory();
+  const target = list.find((i) => i.item_id === itemId);
+  if (target) {
+    const arrivedYmd = getArrivedYMD(target);
+    if (newDate && arrivedYmd && newDate < arrivedYmd) {
+      alert(`Expiration date cannot be earlier than arrival at NSRC office (${arrivedYmd}).`);
+      return;
+    }
+    if (target._isHtmlSeed) {
+      target.expiration_date = newDate;
+      if (dashboardData) dashboardData.inventory = list;
+      closeExpCalendar();
+      renderAdminReliefInventory();
+      renderCollegeInventory();
+      return;
+    }
+  }
+  try {
+    await api(`/api/inventory/${itemId}/expiration`, {
+      method: "PATCH",
+      body: JSON.stringify({ expiration_date: newDate }),
+    });
+    closeExpCalendar();
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+document.getElementById("inventoryTableBody").addEventListener("click", (e) => {
+  const trigger = e.target.closest(".exp-trigger");
+  if (!trigger) return;
+  e.stopPropagation();
+  const itemId = Number(trigger.dataset.expItem);
+  if (openCalItemId === itemId) {
+    closeExpCalendar();
+  } else {
+    openExpCalendar(itemId, trigger);
+  }
 });
 
+document.getElementById("expCalendarPopover").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!openCalItemId) return;
+  const item = (dashboardData?.inventory || getHtmlSeedInventory()).find((i) => i.item_id === openCalItemId);
+  if (!item) return;
 
-// =========================================================================
-// MODALS & SHARED ACTIONS
-// =========================================================================
-function openModal(id) {
-  document.getElementById(id).classList.remove("hidden");
-}
-function closeModal(id) {
-  document.getElementById(id).classList.add("hidden");
-}
-
-
-function openAdminStudentModal(preselectCollegeCode = null) {
-  if (!activeIncidentId) {
-    alert("Please record an active incident first in 'Incident Reporting'.");
+  const nav = e.target.closest("[data-exp-nav]");
+  if (nav) {
+    calViewDate = new Date(calViewDate.getFullYear(), calViewDate.getMonth() + Number(nav.dataset.expNav), 1);
+    document.getElementById("expCalendarPopover").innerHTML = buildAdminMiniCalendarHtml(item);
     return;
   }
-  document.getElementById("studentForm").reset();
-  document.getElementById("studentFormError").classList.add("hidden");
 
-
-  if (preselectCollegeCode) {
-    const col = dashboardData.college_stats.find((c) => c.college_code === preselectCollegeCode);
-    if (col) document.getElementById("stuCollegeId").value = col.college_id;
+  const jump = e.target.closest("[data-exp-jump]");
+  if (jump) {
+    if (jump.dataset.expJump === "today") {
+      const now = new Date();
+      calViewDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    } else if (jump.dataset.expJump === "arrived") {
+      const arr = parseYMD(getArrivedYMD(item)) || new Date();
+      calViewDate = new Date(arr.getFullYear(), arr.getMonth(), 1);
+    }
+    document.getElementById("expCalendarPopover").innerHTML = buildAdminMiniCalendarHtml(item);
+    return;
   }
+
+  const dayBtn = e.target.closest("[data-exp-date]");
+  if (dayBtn) {
+    saveItemExpiration(openCalItemId, dayBtn.dataset.expDate);
+    return;
+  }
+
+  if (e.target.closest("[data-exp-clear]")) {
+    saveItemExpiration(openCalItemId, null);
+    return;
+  }
+
+  if (e.target.closest("[data-exp-close]")) {
+    closeExpCalendar();
+  }
+});
+
+document.getElementById("expCalendarPopover").addEventListener("change", (e) => {
+  if (!openCalItemId) return;
+  const item = (dashboardData?.inventory || getHtmlSeedInventory()).find((i) => i.item_id === openCalItemId);
+  if (!item) return;
+
+  if (e.target.matches("[data-exp-month-select]")) {
+    calViewDate = new Date(calViewDate.getFullYear(), Number(e.target.value), 1);
+    document.getElementById("expCalendarPopover").innerHTML = buildAdminMiniCalendarHtml(item);
+  } else if (e.target.matches("[data-exp-year-select]")) {
+    calViewDate = new Date(Number(e.target.value), calViewDate.getMonth(), 1);
+    document.getElementById("expCalendarPopover").innerHTML = buildAdminMiniCalendarHtml(item);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (openCalItemId && !e.target.closest("#expCalendarPopover") && !e.target.closest(".exp-trigger")) {
+    closeExpCalendar();
+  }
+});
+
+function renderRelief() {
+  const { inventory, partners, transactions } = dashboardData;
+
+  renderCollegeInventory();
+  renderAdminReliefInventory();
+
+  document.getElementById("partnersList").innerHTML = partners.length
+    ? partners
+        .map(
+          (p) => `
+          <div class="list-item">
+            <div>
+              <strong>${escapeHtml(p.institution_name)}</strong>
+              <div class="muted" style="font-size:0.8rem">${escapeHtml(p.partner_type)} &bull; ${escapeHtml(p.contact_person || "No focal person")}</div>
+            </div>
+            <span class="muted" style="font-size:0.8rem">${escapeHtml(p.contact_details || "")}</span>
+          </div>
+        `
+        )
+        .join("")
+    : `<p class="muted">No partner institutions registered yet.</p>`;
+
+  document.getElementById("transactionsTableBody").innerHTML = transactions.length
+    ? transactions
+        .map(
+          (t) => `
+          <tr>
+            <td><span class="status-pill ${t.tx_type === "IN" ? "status-Resolved" : "status-Action-in-Progress"}">${t.tx_type}</span></td>
+            <td><strong>${escapeHtml(t.item_name)}</strong></td>
+            <td>${t.quantity} ${escapeHtml(t.unit)}</td>
+            <td>${escapeHtml(t.source_or_recipient)}</td>
+            <td>${escapeHtml(t.institution_name || "Direct / Internal")}</td>
+            <td>${escapeHtml(t.recorded_by_name)}</td>
+            <td class="muted">${escapeHtml(formatInputTimestamp(t.logged_at))}</td>
+          </tr>
+        `
+        )
+        .join("")
+    : `<tr><td colspan="7" class="muted">No relief transactions recorded for this incident yet.</td></tr>`;
+}
+
+// --- Modals & Form Submissions ---
+function openModal(modalId) {
+  document.getElementById("modalBackdrop").classList.remove("hidden");
+  document.querySelectorAll(".modal-box").forEach((m) => m.classList.add("hidden"));
+  document.getElementById(modalId).classList.remove("hidden");
+}
+
+function closeModals() {
+  document.getElementById("modalBackdrop").classList.add("hidden");
+  document.querySelectorAll(".modal-box").forEach((m) => m.classList.add("hidden"));
+}
+
+document.querySelectorAll(".close-modal").forEach((btn) => btn.addEventListener("click", closeModals));
+
+document.getElementById("newIncidentBtn").addEventListener("click", () => openModal("modalIncident"));
+document.getElementById("openSubmitStudentBtn").addEventListener("click", () => {
+  if (!activeIncidentId) return alert("Please wait for CSU NSRC Admin to record an active incident first.");
   openModal("modalStudent");
-}
-
-
-document.getElementById("studentForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const payload = Object.fromEntries(new FormData(e.target).entries());
-  payload.incident_id = activeIncidentId;
-  const errBox = document.getElementById("studentFormError");
-  errBox.classList.add("hidden");
-
-
-  const res = await fetch("/api/students", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    errBox.textContent = data.error;
-    errBox.classList.remove("hidden");
-    return;
-  }
-  closeModal("modalStudent");
-  await refreshDashboard();
+});
+document.getElementById("openAddCenterBtn").addEventListener("click", () => openModal("modalCenter"));
+document.getElementById("openAddPartnerBtn").addEventListener("click", () => openModal("modalPartner"));
+document.getElementById("openAddItemBtn").addEventListener("click", () => {
+  const today = toYMD(new Date());
+  const arrivedInput = document.getElementById("addItemArrivedInput");
+  const expInput = document.getElementById("addItemExpInput");
+  arrivedInput.value = today;
+  expInput.value = "";
+  expInput.min = today;
+  openModal("modalItem");
 });
 
+document.getElementById("addItemArrivedInput").addEventListener("change", (e) => {
+  const expInput = document.getElementById("addItemExpInput");
+  expInput.min = e.target.value;
+  if (expInput.value && expInput.value < e.target.value) {
+    expInput.value = e.target.value;
+  }
+});
 
-// Edit / Update Submitted Student Details Modal
-function openEditStudentModal(recordId) {
+document.getElementById("openTxModalBtn").addEventListener("click", () => {
+  if (!activeIncidentId) return alert("Please record an active incident first.");
+  if (!dashboardData.inventory.length) return alert("Please add at least one relief item first.");
+
+  document.getElementById("txItemSelect").innerHTML = dashboardData.inventory
+    .map((i) => `<option value="${i.item_id}">${escapeHtml(i.item_name)} (Stock: ${i.quantity_on_hand} ${escapeHtml(i.unit)})</option>`)
+    .join("");
+
+  document.getElementById("txPartnerSelect").innerHTML =
+    `<option value="">-- Direct / None --</option>` +
+    dashboardData.partners
+      .map((p) => `<option value="${p.partner_id}">${escapeHtml(p.institution_name)}</option>`)
+      .join("");
+
+  openModal("modalTx");
+});
+
+function openUpdateCase(recordId) {
   const student = dashboardData.students.find((s) => s.record_id === recordId);
   if (!student) return;
 
+  document.getElementById("updateRecordId").value = recordId;
+  document.getElementById("updateCaseStudentLabel").textContent =
+    `${student.student_id} — ${student.full_name} (${student.college_code})`;
+  document.getElementById("updateStatusSelect").value = student.current_status;
 
-  document.getElementById("editRecordId").value = student.record_id;
-  document.getElementById("editStudentIdDisplay").value = `${student.student_id} (${student.college_code})`;
+  const centerSel = document.getElementById("updateCenterSelect");
+  centerSel.innerHTML =
+    `<option value="">-- Keep Current / Unassigned --</option>` +
+    dashboardData.evacuation_centers
+      .map(
+        (c) =>
+          `<option value="${c.center_id}">${escapeHtml(c.name)} (${c.current_occupancy}/${c.max_capacity})</option>`
+      )
+      .join("");
+
+  openModal("modalUpdateCase");
+}
+
+function openEditStudent(recordId) {
+  const student = dashboardData.students.find((s) => s.record_id === recordId);
+  if (!student) return;
+
+  document.getElementById("editRecordId").value = recordId;
+  document.getElementById("editStudentLabel").textContent =
+    `Student ID: ${student.student_id} (${student.college_code}) • Current Status: ${student.current_status}`;
   document.getElementById("editFullName").value = student.full_name;
   document.getElementById("editProgram").value = student.program;
   document.getElementById("editAddress").value = student.address;
   document.getElementById("editBoardingHouse").value = student.boarding_house || "";
   document.getElementById("editContactNumber").value = student.contact_number || "";
   document.getElementById("editImpactType").value = student.impact_type;
-  document.getElementById("editUpdateNote").value = "";
-
 
   openModal("modalEditStudent");
 }
 
+async function viewLogs(recordId, studentName) {
+  const logs = await api(`/api/students/${recordId}/logs`);
+  document.getElementById("logsStudentLabel").textContent = `Audit trail for ${studentName}`;
+  document.getElementById("logsContainer").innerHTML = logs
+    .map(
+      (l) => `
+      <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:4px">
+        <div style="display:flex;justify-content:space-between;width:100%">
+          <strong>${escapeHtml(l.status)}</strong>
+          <span class="muted" style="font-size:0.78rem">${escapeHtml(l.logged_at)}</span>
+        </div>
+        <div style="font-size:0.86rem">${escapeHtml(l.action_taken)}</div>
+        <span class="muted" style="font-size:0.76rem">Updated by: ${escapeHtml(l.username)}</span>
+      </div>
+    `
+    )
+    .join("");
+  openModal("modalLogs");
+}
+
+// Form Handlers
+document.getElementById("incidentForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  try {
+    const res = await api("/api/incidents", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(fd.entries())),
+    });
+    activeIncidentId = res.incident_id;
+    e.target.reset();
+    closeModals();
+    await loadIncidents();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+document.getElementById("studentForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const payload = Object.fromEntries(fd.entries());
+  payload.incident_id = activeIncidentId;
+  try {
+    await api("/api/students", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    closeModals();
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
+  }
+});
 
 document.getElementById("editStudentForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const recordId = document.getElementById("editRecordId").value;
-  const payload = {
-    full_name: document.getElementById("editFullName").value,
-    program: document.getElementById("editProgram").value,
-    address: document.getElementById("editAddress").value,
-    boarding_house: document.getElementById("editBoardingHouse").value,
-    contact_number: document.getElementById("editContactNumber").value,
-    impact_type: document.getElementById("editImpactType").value,
-    update_note: document.getElementById("editUpdateNote").value
-  };
-
-
-  const res = await fetch(`/api/students/${recordId}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  if (res.ok) {
-    closeModal("modalEditStudent");
-    await refreshDashboard();
-  }
-});
-
-
-// NSRC Action & Audit Logs Modal
-async function openCaseModal(recordId) {
-  const student = dashboardData.students.find((s) => s.record_id === recordId);
-  if (!student) return;
-
-
-  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
-  document.getElementById("caseUpdateForm").classList.toggle("hidden", !isAdmin);
-
-
-  document.getElementById("caseRecordId").value = recordId;
-  document.getElementById("caseStudentSummary").innerHTML = `
-    <strong>${student.full_name}</strong> (<code>${student.student_id}</code>) — <strong>${student.college_code}</strong><br>
-    Program: ${student.program}<br>
-    Address: ${student.address} ${student.boarding_house ? `| Boarding House: ${student.boarding_house}` : ""}<br>
-    Contact: ${student.contact_number || "N/A"} | Impact: <strong>${student.impact_type}</strong><br>
-    Current Status: <strong>${student.current_status}</strong>
-  `;
-
-
-  const centerSel = document.getElementById("caseCenterSelect");
-  centerSel.innerHTML =
-    `<option value="">-- Keep Current / No Shelter --</option>` +
-    dashboardData.evacuation_centers
-      .map((c) => `<option value="${c.center_id}">${c.name} (${c.max_capacity - c.current_occupancy} slots)</option>`)
-      .join("");
-
-
-  const logRes = await fetch(`/api/students/${recordId}/logs`);
-  const logs = await logRes.json();
-  document.getElementById("caseLogsList").innerHTML = logs
-    .map(
-      (l) => `
-      <div class="audit-item">
-        <strong>${l.status}</strong> — <span class="text-muted">by ${l.username}</span>
-        <div>${l.action_taken}</div>
-      </div>`
-    )
-    .join("");
-
-
-  openModal("modalCase");
-}
-
-
-document.getElementById("caseUpdateForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const recordId = document.getElementById("caseRecordId").value;
-  const payload = {
-    status: document.getElementById("caseStatusSelect").value,
-    assigned_center_id: document.getElementById("caseCenterSelect").value || null,
-    action_taken: document.getElementById("caseActionNotes").value
-  };
-
-
-  const res = await fetch(`/api/students/${recordId}/status`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.error);
-    return;
-  }
-  document.getElementById("caseActionNotes").value = "";
-  closeModal("modalCase");
-  await refreshDashboard();
-});
-
-
-// Incident, Center, Item, Partner & Transaction Forms
-document.getElementById("incidentForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const payload = Object.fromEntries(new FormData(e.target).entries());
-  const res = await fetch("/api/incidents", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  if (res.ok) {
+  const fd = new FormData(e.target);
+  const payload = Object.fromEntries(fd.entries());
+  try {
+    await api(`/api/students/${payload.record_id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
     e.target.reset();
-    closeModal("modalIncident");
-    await loadIncidents();
+    closeModals();
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
   }
 });
 
+document.getElementById("updateCaseForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const payload = Object.fromEntries(fd.entries());
+  try {
+    await api(`/api/students/${payload.record_id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    closeModals();
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
+  }
+});
 
 document.getElementById("centerForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = Object.fromEntries(new FormData(e.target).entries());
-  const res = await fetch("/api/centers", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  if (res.ok) {
+  const fd = new FormData(e.target);
+  try {
+    await api("/api/centers", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(fd.entries())),
+    });
     e.target.reset();
-    closeModal("modalCenter");
+    closeModals();
     await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
   }
 });
-
-
-document.getElementById("itemForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const payload = Object.fromEntries(new FormData(e.target).entries());
-  if (payload.date_arrived && payload.expiration_date && payload.expiration_date < payload.date_arrived) {
-    alert("Expiration date cannot be earlier than the date arrived in the NSRC office.");
-    return;
-  }
-  const res = await fetch("/api/inventory", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  if (res.ok) {
-    e.target.reset();
-    closeModal("modalItem");
-    await refreshDashboard();
-  } else {
-    const err = await res.json().catch(() => ({}));
-    alert(err.error || "Could not add relief item.");
-  }
-});
-
 
 document.getElementById("partnerForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = Object.fromEntries(new FormData(e.target).entries());
-  const res = await fetch("/api/partners", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  if (res.ok) {
+  const fd = new FormData(e.target);
+  try {
+    await api("/api/partners", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(fd.entries())),
+    });
     e.target.reset();
-    closeModal("modalPartner");
+    closeModals();
     await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
   }
 });
 
-
-function openTxModal(type) {
-  if (!activeIncidentId) {
-    alert("Please record an active incident first in 'Incident Reporting'.");
-    return;
+document.getElementById("itemForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const payload = Object.fromEntries(fd.entries());
+  payload.incident_id = activeIncidentId;
+  try {
+    await api("/api/inventory", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    closeModals();
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
   }
-  if (dashboardData.inventory.length === 0) {
-    alert("Please add at least one relief item first in 'Relief Goods Records'.");
-    return;
-  }
-
-
-  document.getElementById("txForm").reset();
-  document.getElementById("txError").classList.add("hidden");
-  document.getElementById("txType").value = type;
-  document.getElementById("txModalTitle").textContent =
-    type === "IN" ? "Log Incoming External Donation (IN)" : "Record Relief Goods Release (OUT)";
-  document.getElementById("txPartnerGroup").classList.toggle("hidden", type !== "IN");
-  document.getElementById("txSourceLabel").textContent =
-    type === "IN" ? "Donation Reference / Delivery Notes *" : "Recipient (College / Evacuation Center / Student) *";
-
-
-  document.getElementById("txItemSelect").innerHTML = dashboardData.inventory
-    .map((i) => `<option value="${i.item_id}">${i.item_name} (${i.quantity_on_hand} ${i.unit})</option>`)
-    .join("");
-
-
-  document.getElementById("txPartnerSelect").innerHTML =
-    `<option value="">-- Direct / Unlisted Donor --</option>` +
-    dashboardData.partners
-      .map((p) => `<option value="${p.partner_id}">${p.institution_name} (${p.partner_type})</option>`)
-      .join("");
-
-
-  openModal("modalTx");
-}
-
+});
 
 document.getElementById("txForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = Object.fromEntries(new FormData(e.target).entries());
+  const fd = new FormData(e.target);
+  const payload = Object.fromEntries(fd.entries());
   payload.incident_id = activeIncidentId;
-  const errBox = document.getElementById("txError");
-  errBox.classList.add("hidden");
-
-
-  const res = await fetch("/api/inventory/transactions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    errBox.textContent = data.error;
-    errBox.classList.remove("hidden");
-    return;
+  try {
+    await api("/api/inventory/transactions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    closeModals();
+    await refreshDashboard();
+  } catch (err) {
+    alert(err.message);
   }
-  closeModal("modalTx");
-  await refreshDashboard();
 });
 
+// Close Incident & Export CSV
+document.getElementById("closeIncidentBtn").addEventListener("click", async () => {
+  if (!activeIncidentId) return;
+  if (!confirm("Mark this incident as Closed?")) return;
+  await api(`/api/incidents/${activeIncidentId}/close`, { method: "PATCH" });
+  await loadIncidents();
+});
 
-async function adjustOccupancy(centerId, delta) {
-  await fetch(`/api/centers/${centerId}/occupancy`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ delta })
-  });
-  await refreshDashboard();
+document.getElementById("exportReportBtn").addEventListener("click", () => {
+  if (!activeIncidentId) return alert("No incident selected.");
+  window.location.href = `/api/incidents/${activeIncidentId}/export`;
+});
+
+// --- Private Messaging (college <-> CSU NSRC admins only) ---
+let selectedThreadId = null;
+let msgPollTimer = null;
+
+function setUnreadBadge(n) {
+  const badge = document.getElementById("msgUnreadBadge");
+  if (!badge) return;
+  badge.textContent = n > 99 ? "99+" : String(n);
+  badge.classList.toggle("hidden", !n);
 }
 
+async function refreshUnreadBadge() {
+  if (!currentUser) return;
+  try {
+    const res = await api("/api/messages/unread");
+    setUnreadBadge(res.unread || 0);
+  } catch (_) {}
+}
 
-function exportAftermathReport(incidentId) {
-  const targetId = incidentId || activeIncidentId;
-  if (!targetId) {
-    alert("No incident selected to export.");
+function startMessagePolling() {
+  stopMessagePolling();
+  refreshUnreadBadge();
+  msgPollTimer = setInterval(() => {
+    const inMessages = document.getElementById("sec-messages").classList.contains("active");
+    if (inMessages) {
+      if (currentUser?.role === "CSU_NSRC_ADMIN") loadAdminThreads(false);
+      else loadThreadMessages(null, false);
+    } else {
+      refreshUnreadBadge();
+    }
+  }, 5000);
+}
+
+function stopMessagePolling() {
+  if (msgPollTimer) {
+    clearInterval(msgPollTimer);
+    msgPollTimer = null;
+  }
+}
+
+async function openMessagesView() {
+  if (!currentUser) return;
+  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+  if (isAdmin) {
+    await loadAdminThreads(true);
+  } else {
+    document.getElementById("msgChatTitle").textContent = "CSU NSRC Central Office";
+    document.getElementById("msgChatSub").textContent =
+      `Private channel for ${currentUser.college_code} (${currentUser.username}) and CSU NSRC admins.`;
+    await loadThreadMessages(null, true);
+  }
+}
+
+async function loadAdminThreads(autoOpen) {
+  const threads = await api("/api/messages/threads");
+  const list = document.getElementById("msgThreadList");
+  if (!threads.length) {
+    list.innerHTML = `<p class="muted" style="padding:10px">No college accounts found.</p>`;
     return;
   }
-  window.location.href = `/api/incidents/${targetId}/export`;
+  if (!selectedThreadId && autoOpen) selectedThreadId = threads[0].user_id;
+
+  list.innerHTML = threads
+    .map((t) => {
+      const active = t.user_id === selectedThreadId ? "active" : "";
+      const preview = t.last_body ? escapeHtml(t.last_body) : "No messages yet";
+      const badge = t.unread > 0 ? `<span class="unread-badge">${t.unread}</span>` : "";
+      return `
+        <button type="button" class="thread-item ${active}" data-thread="${t.user_id}">
+          <div class="thread-top">
+            <strong>${escapeHtml(t.college_code || t.username)}</strong>
+            ${badge}
+          </div>
+          <div class="thread-preview">${preview}</div>
+        </button>
+      `;
+    })
+    .join("");
+
+  list.querySelectorAll(".thread-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedThreadId = Number(btn.dataset.thread);
+      loadAdminThreads(false);
+    });
+  });
+
+  const current = threads.find((t) => t.user_id === selectedThreadId);
+  if (current) {
+    document.getElementById("msgChatTitle").textContent = `${current.college_code} — ${current.full_name}`;
+    document.getElementById("msgChatSub").textContent =
+      "Private conversation. Other colleges cannot see these messages.";
+    await loadThreadMessages(selectedThreadId, false);
+  }
 }
 
+async function loadThreadMessages(threadId, scrollBottom) {
+  const url = threadId ? `/api/messages?with=${threadId}` : "/api/messages";
+  const rows = await api(url);
+  const box = document.getElementById("msgHistory");
+  const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
 
-// --- Create Account (self-registration) ---
-(function setupRegistration() {
-  const $ = (id) => document.getElementById(id);
-  const loginForm = $("loginForm");
-  const registerForm = $("registerForm");
-
-  // Reuse the office list from the sign-in dropdown (includes CSU-NSRC)
-  $("regEntity").innerHTML =
-    '<option value="" disabled selected>-- Select Office or College --</option>' +
-    Array.from($("loginUsername").options)
-      .filter((o) => o.value)
-      .map((o) => `<option value="${o.value}">${o.textContent}</option>`)
-      .join("");
-
-  function showAuthForm(which) {
-    loginForm.classList.toggle("hidden", which !== "login");
-    registerForm.classList.toggle("hidden", which !== "register");
-  }
-  // CSU-NSRC accounts need an office (ERT / Student Engagement and Linkages) and an access code
-  $("regEntity").addEventListener("change", () => {
-    $("regNsrcExtra").classList.toggle("hidden", $("regEntity").value !== "CSU-NSRC");
-  });
-  $("showRegisterBtn").onclick = () => showAuthForm("register");
-  $("showLoginBtn").onclick = () => showAuthForm("login");
-
-  registerForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const err = $("registerError");
-    const fail = (msg) => { err.textContent = msg; err.classList.remove("hidden"); };
-    err.classList.add("hidden");
-
-    const data = {
-      full_name: $("regFullName").value.trim(),
-      entity: $("regEntity").value,
-      username: $("regUsername").value.trim(),
-      email: $("regEmail").value.trim(),
-      password: $("regPassword").value,
-      unit: $("regUnit").value,
-      admin_code: $("regAdminCode").value
-    };
-    if (data.entity === "CSU-NSRC") {
-      if (!data.unit) return fail("Select your office within CSU-NSRC.");
-      if (!data.admin_code) return fail("Enter the CSU-NSRC access code.");
-    }
-    if (data.username.length < 4) return fail("Username must be at least 4 characters.");
-    if (data.password.length < 8) return fail("Password must be at least 8 characters.");
-    if (data.password !== $("regPassword2").value) return fail("Passwords don't match.");
-
-    const btn = e.submitter;
-    btn.disabled = true;
-    try {
-      const res = await fetch("/api/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data)
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) return fail(body.error || body.message || "Could not create the account. Try again.");
-      registerForm.reset();
-      $("regNsrcExtra").classList.add("hidden");
-      showAuthForm("login");
-      const ok = $("loginSuccess");
-      ok.textContent = body.message || "Account created. Sign in with your new username.";
-      ok.classList.remove("hidden");
-    } catch (_) {
-      fail("Network error. Check your connection and try again.");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-})();
-
-
-// --- My Account: change username / password ---
-(function setupAccountSettings() {
-  const $ = (id) => document.getElementById(id);
-
-  function say(id, text, ok) {
-    const box = $(id);
-    box.textContent = text;
-    box.className = ok ? "success-box" : "error-box";
-  }
-
-  async function send(url, payload) {
-    try {
-      const res = await fetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const body = await res.json().catch(() => ({}));
-      return { ok: res.ok, body };
-    } catch (_) {
-      return { ok: false, body: { error: "Network error. Please try again." } };
-    }
-  }
-
-  window.openAccountModal = function () {
-    $("changeUsernameForm").reset();
-    $("changePasswordForm").reset();
-    $("accUsernameMsg").className = "hidden";
-    $("accPasswordMsg").className = "hidden";
-    $("accCurrentUsername").textContent = currentUser ? currentUser.username : "";
-    openModal("modalAccount");
-  };
-
-  $("changeUsernameForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = e.submitter;
-    btn.disabled = true;
-    const { ok, body } = await send("/api/account/username", {
-      new_username: $("accNewUsername").value.trim(),
-      password: $("accUsernamePassword").value
-    });
-    btn.disabled = false;
-    if (!ok) return say("accUsernameMsg", body.error || "Could not change username.", false);
-
-    currentUser.username = body.username;
-    $("accCurrentUsername").textContent = body.username;
-    if (window.renderAccountChip) window.renderAccountChip();
-    if (currentUser.role !== "CSU_NSRC_ADMIN") {
-      $("colPortalTitle").textContent = `${currentUser.username} — ${currentUser.college_code}`;
-    }
-    $("changeUsernameForm").reset();
-    say("accUsernameMsg", "Username updated. Use it the next time you sign in.", true);
-  });
-
-  $("changePasswordForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if ($("accNewPassword").value !== $("accNewPassword2").value) {
-      return say("accPasswordMsg", "New passwords don't match.", false);
-    }
-    const btn = e.submitter;
-    btn.disabled = true;
-    const { ok, body } = await send("/api/account/password", {
-      current_password: $("accOldPassword").value,
-      new_password: $("accNewPassword").value
-    });
-    btn.disabled = false;
-    if (!ok) return say("accPasswordMsg", body.error || "Could not change password.", false);
-    $("changePasswordForm").reset();
-    say("accPasswordMsg", "Password updated.", true);
-  });
-})();
-
-
-// --- Google-style account menu + private messaging ---
-(function setupAccountMenuAndMessaging() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const isAdmin = () => currentUser && currentUser.role === "CSU_NSRC_ADMIN";
-  const modalOpen = () => !$("modalMessages").classList.contains("hidden");
-  let msgTimer = null;
-  let activeThreadId = null;
-  let threads = [];
-  let lastCount = -1;
-
-  // ---- account chip (avatar + dropdown card) ----
-  window.renderAccountChip = function () {
-    if (!currentUser) return;
-    const name = currentUser.full_name || currentUser.username;
-    const initial = (name.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase();
-    const sub = isAdmin() ? `CSU NSRC · ${currentUser.username}` : `${currentUser.college_code} · ${currentUser.username}`;
-    document.querySelectorAll(".avatar-initial").forEach((el) => (el.textContent = initial));
-    document.querySelectorAll(".acc-name").forEach((el) => (el.textContent = name));
-    document.querySelectorAll(".acc-sub").forEach((el) => (el.textContent = sub));
-  };
-
-  function closeAccountMenus() {
-    document.querySelectorAll(".account-dropdown").forEach((d) => d.classList.add("hidden"));
-    document.querySelectorAll(".avatar-btn").forEach((b) => b.setAttribute("aria-expanded", "false"));
-  }
-  window.toggleAccountMenu = function (e) {
-    e.stopPropagation();
-    const btn = e.currentTarget;
-    const menu = btn.parentElement.querySelector(".account-dropdown");
-    const wasHidden = menu.classList.contains("hidden");
-    closeAccountMenus();
-    if (wasHidden) {
-      menu.classList.remove("hidden");
-      btn.setAttribute("aria-expanded", "true");
-    }
-  };
-  document.addEventListener("click", (e) => { if (!e.target.closest(".account-dropdown")) closeAccountMenus(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAccountMenus(); });
-
-  // ---- unread badge + polling ----
-  async function refreshUnread() {
-    try {
-      const res = await fetch("/api/messages/unread");
-      if (!res.ok) return;
-      const { unread } = await res.json();
-      document.querySelectorAll(".msg-badge").forEach((b) => {
-        b.textContent = unread > 99 ? "99+" : unread;
-        b.classList.toggle("hidden", !unread);
-      });
-    } catch (_) {}
-  }
-
-  window.initAccountUi = function () {
-    window.renderAccountChip();
-    refreshUnread();
-    clearInterval(msgTimer);
-    msgTimer = setInterval(async () => {
-      if (modalOpen()) {
-        if (isAdmin()) await loadThreads();
-        await loadThread(false);
-      }
-      refreshUnread();
-    }, 10000);
-  };
-  window.stopMessagePolling = function () {
-    clearInterval(msgTimer);
-    closeAccountMenus();
-    closeModal("modalMessages");
-  };
-
-  // ---- conversation list (admin) ----
-  function renderThreads() {
-    const q = $("msgSearch").value.trim().toLowerCase();
-    const list = threads.filter((t) => `${t.college_code} ${t.username} ${t.full_name}`.toLowerCase().includes(q));
-    $("msgThreads").innerHTML = list.length
-      ? list.map((t) => `
-        <button type="button" class="msg-thread-item ${t.user_id === activeThreadId ? "active" : ""}" data-uid="${t.user_id}">
-          <span class="msg-thread-top"><strong>${esc(t.college_code || "")} · ${esc(t.username)}</strong>${t.unread ? `<span class="msg-count">${t.unread}</span>` : ""}</span>
-          <span class="msg-thread-snippet">${t.last_body ? esc(t.last_body) : "No messages yet"}</span>
-        </button>`).join("")
-      : `<p class="text-sm text-muted">No matching accounts.</p>`;
-  }
-  async function loadThreads() {
-    const res = await fetch("/api/messages/threads");
-    if (!res.ok) return;
-    threads = await res.json();
-    renderThreads();
-  }
-  $("msgSearch").addEventListener("input", renderThreads);
-  $("msgThreads").addEventListener("click", (e) => {
-    const item = e.target.closest(".msg-thread-item");
-    if (!item) return;
-    activeThreadId = Number(item.dataset.uid);
-    const t = threads.find((x) => x.user_id === activeThreadId);
-    $("msgHeader").textContent = t ? `${t.college_code} · ${t.full_name} (${t.username})` : "Conversation";
-    lastCount = -1;
-    renderThreads();
-    loadThread(true);
-  });
-
-  // ---- messages in the open conversation ----
-  async function loadThread(forceScroll) {
-    const list = $("msgList");
-    if (isAdmin() && !activeThreadId) {
-      list.innerHTML = `<p class="msg-empty">Select a college account to start a private conversation.</p>`;
-      $("msgInput").disabled = true;
-      $("msgSend").disabled = true;
-      return;
-    }
-    $("msgInput").disabled = false;
-    $("msgSend").disabled = false;
-    const res = await fetch(isAdmin() ? `/api/messages?with=${activeThreadId}` : "/api/messages");
-    if (!res.ok) return;
-    const msgs = await res.json();
-    if (msgs.length === lastCount && !forceScroll) return;   // nothing new: don't redraw
-    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-    list.innerHTML = msgs.length
-      ? msgs.map((m) => {
-          const mine = m.sender_id === currentUser.user_id;
-          const who = m.role === "CSU_NSRC_ADMIN" ? `CSU NSRC · ${esc(m.username)}` : esc(m.username);
-          const when = new Date(m.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-          return `<div class="msg-bubble ${mine ? "mine" : ""}">${esc(m.body)}<span class="msg-meta">${mine ? "You" : who} · ${esc(when)}</span></div>`;
-        }).join("")
-      : `<p class="msg-empty">No messages yet. ${isAdmin() ? "Send the first one below." : "Write to CSU NSRC below. Only you and the CSU NSRC admins can see this."}</p>`;
-    if (msgs.length !== lastCount && (nearBottom || forceScroll || lastCount === -1)) list.scrollTop = list.scrollHeight;
-    lastCount = msgs.length;
-    refreshUnread();
-    if (isAdmin()) loadThreads();
-  }
-
-  window.openMessagesModal = async function () {
-    closeAccountMenus();
-    const admin = isAdmin();
-    $("msgThreadList").classList.toggle("hidden", !admin);
-    $("msgLayout").classList.toggle("msg-admin", admin);
-    $("msgTitle").textContent = admin ? "Messages from Colleges" : "Message CSU NSRC";
-    $("msgHeader").textContent = admin ? "Select a conversation" : "Private conversation with CSU NSRC";
-    $("msgError").classList.add("hidden");
-    $("msgSearch").value = "";
-    activeThreadId = null;
-    lastCount = -1;
-    openModal("modalMessages");
-    if (admin) await loadThreads();
-    await loadThread(true);
-    $("msgInput").focus();
-  };
-
-  // ---- sending ----
-  async function sendMessage() {
-    const input = $("msgInput");
-    const body = input.value.trim();
-    const err = $("msgError");
-    err.classList.add("hidden");
-    if (!body) return;
-    $("msgSend").disabled = true;
-    try {
-      const res = await fetch("/api/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body, to_user_id: isAdmin() ? activeThreadId : undefined })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        err.textContent = data.error || "Could not send the message.";
-        err.classList.remove("hidden");
-        return;
-      }
-      input.value = "";
-      await loadThread(true);
-    } catch (_) {
-      err.textContent = "Network error. Please try again.";
-      err.classList.remove("hidden");
-    } finally {
-      $("msgSend").disabled = false;
-      input.focus();
-    }
-  }
-  $("msgForm").addEventListener("submit", (e) => { e.preventDefault(); sendMessage(); });
-  $("msgInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
-  });
-})();
-
-
-// --- Inventory expiration calendar (Admin-controlled) & College read-only view ---
-(function setupInventoryAndExpiration() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const WARN_DAYS = 14;
-
-  const COLS = {
-    stock: [
-      { key: "item_name", label: "Relief Item", type: "text" },
-      { key: "category", label: "Category", type: "text" },
-      { key: "quantity_on_hand", label: "Stock on Hand", type: "num" },
-      { key: "expiration_date", label: "Expiration Date", type: "date" },
-      { key: "total_received", label: "Total Received", type: "num" },
-      { key: "total_released", label: "Total Released", type: "num" },
-      { key: "last_received_at", label: "Last Received", type: "date" },
-      { key: "last_released_at", label: "Last Released", type: "date" }
-    ],
-    log: [
-      { key: "logged_at", label: "Date", type: "date" },
-      { key: "move", label: "Movement", type: "text" },
-      { key: "item_name", label: "Relief Item", type: "text" },
-      { key: "quantity", label: "Quantity", type: "num" },
-      { key: "party", label: "Source / Recipient", type: "text" },
-      { key: "recorded_by_name", label: "Recorded By", type: "text" }
-    ]
-  };
-  const sortState = { stock: { key: "item_name", dir: "asc" }, log: { key: "logged_at", dir: "desc" } };
-  let tab = "stock";
-  let openCalItemId = null;
-  let calViewDate = new Date();
-
-  const fmtDate = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
-  const toYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-  function getArrivedYMD(item) {
-    if (item.date_arrived) return String(item.date_arrived).slice(0, 10);
-    if (item.last_received_at) return toYMD(new Date(item.last_received_at));
-    return null;
-  }
-
-  function formatYMDLabel(ymd) {
-    if (!ymd) return "Not Recorded";
-    const [y, m, d] = ymd.split("-").map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-  }
-
-  function getExpiryStatus(expStr, emptyLabel = "Set Date") {
-    if (!expStr) return { state: "none", days: null, label: emptyLabel };
-    const [y, m, d] = expStr.split("-").map(Number);
-    const exp = new Date(y, m - 1, d);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const diffDays = Math.round((exp - today) / 86400000);
-    const shortDate = exp.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-
-    if (diffDays < 0) return { state: "expired", days: diffDays, label: shortDate };
-    if (diffDays <= WARN_DAYS) return { state: "expiring", days: diffDays, label: shortDate };
-    return { state: "ok", days: diffDays, label: shortDate };
-  }
-
-  function renderExpiryAlertBox(boxId, active) {
-    const alertBox = $(boxId);
-    if (!alertBox) return;
-    if (!active) {
-      alertBox.classList.add("hidden");
-      return;
-    }
-    const alerts = [];
-    dashboardData.inventory.forEach((item) => {
-      const st = getExpiryStatus(item.expiration_date);
-      if (st.state === "expired") {
-        alerts.push(`<strong>EXPIRED:</strong> ${esc(item.item_name)} expired on ${st.label} (${Math.abs(st.days)} day(s) ago).`);
-      } else if (st.state === "expiring") {
-        const when = st.days === 0 ? "today" : `in ${st.days} day(s) (${st.label})`;
-        alerts.push(`<strong>EXPIRING SOON:</strong> ${esc(item.item_name)} expires ${when}.`);
-      }
-    });
-    if (alerts.length === 0) {
-      alertBox.classList.add("hidden");
-    } else {
-      alertBox.innerHTML = alerts.join("<br>");
-      alertBox.classList.remove("hidden");
-    }
-  }
-
-  function buildAdminMiniCalendarHtml(item) {
-    const y = calViewDate.getFullYear();
-    const mo = calViewDate.getMonth();
-    const firstDay = new Date(y, mo, 1).getDay();
-    const daysInMonth = new Date(y, mo + 1, 0).getDate();
-    const todayStr = toYMD(new Date());
-    const st = getExpiryStatus(item.expiration_date);
-    const arrivedYMD = getArrivedYMD(item);
-
-    let cells = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
-      .map((d) => `<div class="exp-mini-dow">${d}</div>`)
-      .join("");
-
-    const totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
-    for (let i = 0; i < totalCells; i++) {
-      const d = new Date(y, mo, 1 - firstDay + i);
-      const ymd = toYMD(d);
-      const isBeforeArrival = arrivedYMD ? ymd < arrivedYMD : false;
-      const isTarget = item.expiration_date === ymd;
-      const cls = [
-        "exp-mini-day",
-        d.getMonth() !== mo ? "muted" : "",
-        ymd === todayStr ? "today" : "",
-        isBeforeArrival ? "is-disabled" : "",
-        isTarget ? `exp-target ${st.state === "expiring" ? "soon" : ""}` : ""
-      ].filter(Boolean).join(" ");
-      cells += `<button type="button" class="${cls}" ${isBeforeArrival ? 'disabled title="Cannot pick a date before relief arrived at NSRC office"' : `data-pick-exp="${ymd}" data-item-id="${item.item_id}"`}>${d.getDate()}</button>`;
-    }
-
-    let statusNote = arrivedYMD
-      ? `Arrived at NSRC: <strong>${formatYMDLabel(arrivedYMD)}</strong>. Dates before arrival are restricted.`
-      : "Click any date to set expiration.";
-    if (st.state === "expired") statusNote = `<span style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
-    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires in ${st.days} day(s)</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
-    else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
-
-    return `
-      <div class="exp-popover" onclick="event.stopPropagation()">
-        <div class="exp-pop-head">
-          <strong>${calViewDate.toLocaleDateString([], { month: "short", year: "numeric" })}</strong>
-          <div class="exp-pop-nav">
-            <button type="button" data-exp-nav="-1">&lsaquo;</button>
-            <button type="button" data-exp-nav="1">&rsaquo;</button>
+  if (!rows.length) {
+    box.innerHTML = `<p class="muted msg-empty">No messages yet. Send a message below to start the conversation.</p>`;
+  } else {
+    box.innerHTML = rows
+      .map((m) => {
+        const mine = m.sender_id === currentUser.user_id;
+        const when = m.created_at ? new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+        return `
+          <div class="msg-bubble ${mine ? "mine" : "theirs"}">
+            <div class="msg-meta">${escapeHtml(m.username)} &bull; ${escapeHtml(when)}</div>
+            <div class="msg-body">${escapeHtml(m.body)}</div>
           </div>
-        </div>
-        <div class="exp-mini-grid">${cells}</div>
-        <div class="exp-pop-foot">${statusNote}</div>
-      </div>`;
+        `;
+      })
+      .join("");
+    if (scrollBottom || wasNearBottom) box.scrollTop = box.scrollHeight;
   }
+  refreshUnreadBadge();
+}
 
-  // --- Central Admin: Relief Goods Inventory Stock (Arrival Date + Admin-set Expiration Date) ---
-  function renderAdminReliefInventory() {
-    renderExpiryAlertBox("adminInvExpiryAlert", true);
-    const invBody = $("inventoryTableBody");
-    if (!invBody) return;
+document.getElementById("msgForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("msgInput");
+  const body = input.value.trim();
+  if (!body) return;
+  const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+  if (isAdmin && !selectedThreadId) return;
 
-    if (dashboardData.inventory.length === 0) {
-      invBody.innerHTML = `<tr><td colspan="7" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
-      return;
-    }
-
-    invBody.innerHTML = dashboardData.inventory.map((item) => {
-      const low = item.quantity_on_hand <= item.reorder_threshold;
-      const arrivedYMD = getArrivedYMD(item);
-      const arrivedLabel = formatYMDLabel(arrivedYMD);
-      const exp = getExpiryStatus(item.expiration_date, "Set Expiration");
-      const isOpen = openCalItemId === item.item_id;
-      const trigClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
-      const warnBadge = exp.state === "expired"
-        ? `<span class="badge badge-expired">Expired</span>`
-        : exp.state === "expiring"
-          ? `<span class="badge badge-expiring">Expires in ${exp.days}d</span>`
-          : "";
-
-      return `
-        <tr>
-          <td><strong>${esc(item.item_name)}</strong></td>
-          <td>${esc(item.category)}</td>
-          <td>${esc(item.unit)}</td>
-          <td>${item.reorder_threshold} ${esc(item.unit)}</td>
-          <td>
-            <strong>${item.quantity_on_hand}</strong> ${esc(item.unit)}
-            ${low ? `<span class="badge badge-low">Low Stock</span>` : ""}
-          </td>
-          <td><span class="arrived-pill">&#128230; ${esc(arrivedLabel)}</span></td>
-          <td>
-            <div class="exp-dropdown-wrap">
-              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${item.item_id}" title="Set expiration date (restricted to on or after ${esc(arrivedLabel)})">
-                &#128197; ${esc(exp.label)} &#9662;
-              </button>
-              ${warnBadge}
-              ${isOpen ? buildAdminMiniCalendarHtml(item) : ""}
-            </div>
-          </td>
-        </tr>`;
-    }).join("");
-  }
-
-  $("inventoryTableBody").addEventListener("click", async (e) => {
-    const toggleBtn = e.target.closest("[data-exp-toggle]");
-    if (toggleBtn) {
-      e.stopPropagation();
-      const id = Number(toggleBtn.dataset.expToggle);
-      if (openCalItemId === id) {
-        openCalItemId = null;
-      } else {
-        openCalItemId = id;
-        const item = dashboardData.inventory.find((i) => i.item_id === id);
-        const arrivedYMD = item ? getArrivedYMD(item) : null;
-        if (item && item.expiration_date) {
-          const [y, m] = item.expiration_date.split("-").map(Number);
-          calViewDate = new Date(y, m - 1, 1);
-        } else if (arrivedYMD) {
-          const [y, m] = arrivedYMD.split("-").map(Number);
-          calViewDate = new Date(y, m - 1, 1);
-        } else {
-          calViewDate = new Date();
-          calViewDate.setDate(1);
-        }
-      }
-      renderAdminReliefInventory();
-      return;
-    }
-
-    const navBtn = e.target.closest("[data-exp-nav]");
-    if (navBtn) {
-      e.stopPropagation();
-      calViewDate = new Date(calViewDate.getFullYear(), calViewDate.getMonth() + Number(navBtn.dataset.expNav), 1);
-      renderAdminReliefInventory();
-      return;
-    }
-
-    const pickBtn = e.target.closest("[data-pick-exp]");
-    if (pickBtn) {
-      e.stopPropagation();
-      const itemId = Number(pickBtn.dataset.itemId);
-      const pickedDate = pickBtn.dataset.pickExp;
-      const targetItem = dashboardData.inventory.find((i) => i.item_id === itemId);
-      const arrivedYMD = targetItem ? getArrivedYMD(targetItem) : null;
-
-      if (arrivedYMD && pickedDate < arrivedYMD) {
-        alert(`Expiration date cannot be earlier than the date the relief arrived at the NSRC office (${formatYMDLabel(arrivedYMD)}).`);
-        return;
-      }
-
-      if (targetItem && targetItem._isHtmlSeed) {
-        targetItem.expiration_date = pickedDate;
-        openCalItemId = null;
-        renderAdminReliefInventory();
-        return;
-      }
-
-      const res = await fetch(`/api/inventory/${itemId}/expiration`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expiration_date: pickedDate })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        alert(err.error || "Could not update expiration date.");
-        return;
-      }
-      openCalItemId = null;
-      await refreshDashboard();
-    }
-  });
-
-  document.addEventListener("click", (e) => {
-    if (openCalItemId !== null && !e.target.closest(".exp-dropdown-wrap")) {
-      openCalItemId = null;
-      renderAdminReliefInventory();
-    }
-  });
-
-  // --- College Focal Portal: Read-Only View of Inventory & Admin-Set Expiration Dates ---
-  function compare(type, a, b, dir) {
-    const empty = (v) => v === null || v === undefined || v === "";
-    if (empty(a) && empty(b)) return 0;
-    if (empty(a)) return 1;
-    if (empty(b)) return -1;
-    let r;
-    if (type === "num") r = Number(a) - Number(b);
-    else if (type === "date") r = Date.parse(a) - Date.parse(b);
-    else r = String(a).localeCompare(String(b), undefined, { sensitivity: "base" });
-    return dir === "asc" ? r : -r;
-  }
-
-  function rowsForTab() {
-    const q = $("invSearch").value.trim().toLowerCase();
-    if (tab === "stock") {
-      return dashboardData.inventory.filter((i) => `${i.item_name} ${i.category}`.toLowerCase().includes(q));
-    }
-    const typeFilter = $("invTypeFilter").value;
-    return dashboardData.transactions
-      .map((t) => ({
-        ...t,
-        move: t.tx_type === "IN" ? "Received" : "Released",
-        party: t.tx_type === "IN" && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient
-      }))
-      .filter((t) => (!typeFilter || t.tx_type === typeFilter) &&
-        `${t.item_name} ${t.party} ${t.recorded_by_name} ${t.move}`.toLowerCase().includes(q));
-  }
-
-  function renderCollegeInventory() {
-    renderExpiryAlertBox("invExpiryAlert", tab === "stock");
-    const cols = COLS[tab], st = sortState[tab];
-    const colDef = cols.find((c) => c.key === st.key);
-    const rows = rowsForTab().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
-
-    $("invHead").innerHTML = "<tr>" + cols.map((c) => {
-      const active = c.key === st.key;
-      const ind = active ? (st.dir === "asc" ? "\u25B2" : "\u25BC") : "\u2195";
-      const aria = active ? (st.dir === "asc" ? "ascending" : "descending") : "none";
-      return `<th aria-sort="${aria}"><button type="button" class="sort-btn" data-key="${c.key}">${c.label}<span class="sort-ind" aria-hidden="true">${ind}</span></button></th>`;
-    }).join("") + "</tr>";
-
-    const total = tab === "stock" ? dashboardData.inventory.length : dashboardData.transactions.length;
-    $("invCount").textContent = `Showing ${rows.length} of ${total}`;
-    $("invTypeFilter").classList.toggle("hidden", tab !== "log");
-    $("invNote").textContent = tab === "stock"
-      ? "Stock on hand with expiration dates (set by CSU NSRC Central Admin) and dates received/released."
-      : "Every receipt and release recorded under the selected event. Click a column heading to sort.";
-
-    if (rows.length === 0) {
-      $("invBody").innerHTML = `<tr><td colspan="${cols.length}" class="text-muted">${tab === "stock" ? "No relief items recorded yet." : "No received or released goods recorded for this event yet."}</td></tr>`;
-      return;
-    }
-
-    $("invBody").innerHTML = rows.map((r) => {
-      if (tab === "stock") {
-        const low = r.quantity_on_hand <= r.reorder_threshold;
-        const exp = getExpiryStatus(r.expiration_date, "Not Set");
-        const pillClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
-        const warnBadge = exp.state === "expired"
-          ? `<span class="badge badge-expired">Expired</span>`
-          : exp.state === "expiring"
-            ? `<span class="badge badge-expiring">Expires in ${exp.days}d</span>`
-            : "";
-
-        return `<tr>
-          <td><strong>${esc(r.item_name)}</strong></td>
-          <td>${esc(r.category)}</td>
-          <td><strong>${r.quantity_on_hand}</strong> ${esc(r.unit)} ${low ? '<span class="badge badge-low">Low Stock</span>' : ""}</td>
-          <td>
-            <span class="exp-readonly ${pillClass}">${esc(exp.label)}</span>
-            ${warnBadge}
-          </td>
-          <td>${r.total_received ?? 0} ${esc(r.unit)}</td>
-          <td>${r.total_released ?? 0} ${esc(r.unit)}</td>
-          <td>${fmtDate(r.last_received_at)}</td>
-          <td>${fmtDate(r.last_released_at)}</td>
-        </tr>`;
-      }
-      const isIn = r.tx_type === "IN";
-      return `<tr>
-        <td>${fmtDate(r.logged_at)}</td>
-        <td><span class="badge ${isIn ? "badge-active" : "badge-Submitted"}">${r.move}</span></td>
-        <td><strong>${esc(r.item_name)}</strong></td>
-        <td>${isIn ? "+" : "-"}${r.quantity} ${esc(r.unit)}</td>
-        <td>${esc(r.party)}</td>
-        <td>${esc(r.recorded_by_name)}</td>
-      </tr>`;
-    }).join("");
-  }
-
-  $("invHead").addEventListener("click", (e) => {
-    const btn = e.target.closest(".sort-btn");
-    if (!btn) return;
-    const st = sortState[tab], key = btn.dataset.key;
-    if (st.key === key) st.dir = st.dir === "asc" ? "desc" : "asc";
-    else { st.key = key; st.dir = COLS[tab].find((c) => c.key === key).type === "text" ? "asc" : "desc"; }
-    renderCollegeInventory();
-  });
-
-  document.querySelectorAll("[data-invtab]").forEach((b) => b.addEventListener("click", () => {
-    tab = b.dataset.invtab;
-    document.querySelectorAll("[data-invtab]").forEach((x) => {
-      x.classList.toggle("active", x === b);
-      x.setAttribute("aria-selected", x === b ? "true" : "false");
+  try {
+    await api("/api/messages", {
+      method: "POST",
+      body: JSON.stringify(isAdmin ? { to_user_id: selectedThreadId, body } : { body }),
     });
-    renderCollegeInventory();
-  }));
-
-  $("invSearch").addEventListener("input", renderCollegeInventory);
-  $("invTypeFilter").addEventListener("change", renderCollegeInventory);
-
-  window.renderAdminReliefInventory = renderAdminReliefInventory;
-  window.renderCollegeInventory = renderCollegeInventory;
-})();
-
-
-// --- Summary report: preview, print / save as PDF, download CSV ---
-(function setupSummaryReport() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const fmt = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
-  const num = (v) => Number(v || 0);
-  const slug = (s) => String(s || "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  let report = null;
-
-  function buildReport(inc, data) {
-    const admin = currentUser.role === "CSU_NSRC_ADMIN";
-    if (!inc) return null;
-    const S = data.students;
-    const count = (st) => S.filter((s) => s.current_status === st).length;
-    const released = data.transactions.filter((t) => t.tx_type === "OUT").reduce((a, t) => a + num(t.quantity), 0);
-    const received = data.transactions.filter((t) => t.tx_type === "IN").reduce((a, t) => a + num(t.quantity), 0);
-    const scope = admin ? "University-wide (all 7 colleges)" : `${currentUser.college_code} \u2014 ${currentUser.college_name}`;
-
-    const meta = [
-      ["Event", `${inc.title} (${inc.hazard_type})`],
-      ["Event date / period", inc.incident_date || "\u2014"],
-      ["Event status", inc.status],
-      ["Scope", scope],
-      ["Generated", new Date().toLocaleString([], { dateStyle: "long", timeStyle: "short" })],
-      ["Prepared by", `${currentUser.full_name} (${currentUser.username})`]
-    ];
-    const kpis = [
-      ["Students affected", S.length],
-      ["Submitted (pending)", count("Submitted")],
-      ["Received / verified", count("Received / Verified")],
-      ["Action in progress", count("Action in Progress")],
-      ["Assisted / sheltered", count("Assisted / Sheltered")],
-      ["Resolved", count("Resolved")],
-      ["In evacuation centers", S.filter((s) => s.assigned_center_id).length],
-      ["Relief requests (students)", S.filter((s) => s.impact_type === "Needs Relief").length],
-      ["Relief units released", released],
-      ["Relief units received", received]
-    ];
-
-    const sections = [];
-    if (admin) {
-      const st = data.college_stats;
-      const sum = (k) => st.reduce((a, c) => a + num(c[k]), 0);
-      sections.push({
-        title: "Summary by college",
-        headers: ["College", "Total affected", "Pending", "In progress", "Sheltered", "Resolved"],
-        rows: st.map((c) => [`${c.college_code} \u2014 ${c.college_name}`, num(c.total_affected), num(c.submitted), num(c.in_progress), num(c.sheltered), num(c.resolved)])
-          .concat([["All colleges", sum("total_affected"), sum("submitted"), sum("in_progress"), sum("sheltered"), sum("resolved")]]),
-        empty: "No college data."
-      });
-    }
-    const impacts = {};
-    S.forEach((s) => { impacts[s.impact_type] = (impacts[s.impact_type] || 0) + 1; });
-    sections.push({ title: "Students by impact type", headers: ["Impact / immediate need", "Students"], rows: Object.entries(impacts).sort((a, b) => b[1] - a[1]), empty: "No affected students recorded." });
-    sections.push({
-      title: "Affected students",
-      headers: (admin ? ["College"] : []).concat(["Student ID", "Full name", "Program", "Address", "Impact", "NSRC status", "Shelter"]),
-      rows: S.map((s) => (admin ? [s.college_code] : []).concat([s.student_id, s.full_name, s.program, s.address, s.impact_type, s.current_status, s.center_name || "\u2014"])),
-      empty: "No affected students recorded for this event."
-    });
-    sections.push({
-      title: "Evacuation centers",
-      headers: ["Center", "Location", "Occupancy", "Status"],
-      rows: data.evacuation_centers.map((c) => [c.name, c.location, `${c.current_occupancy} / ${c.max_capacity}`, c.status]),
-      empty: "No evacuation centers recorded."
-    });
-    sections.push({
-      title: "Relief goods inventory",
-      headers: ["Item", "Category", "Stock on hand", "Total received", "Total released", "Last received", "Last released"],
-      rows: data.inventory.map((i) => [i.item_name, i.category, `${i.quantity_on_hand} ${i.unit}`, `${num(i.total_received)} ${i.unit}`, `${num(i.total_released)} ${i.unit}`, fmt(i.last_received_at), fmt(i.last_released_at)]),
-      empty: "No relief items recorded."
-    });
-    sections.push({
-      title: "Relief goods received and released (this event)",
-      headers: ["Date", "Movement", "Item", "Quantity", "Source / recipient", "Recorded by"],
-      rows: data.transactions.map((t) => [
-        fmt(t.logged_at), t.tx_type === "IN" ? "Received" : "Released", t.item_name,
-        `${t.tx_type === "IN" ? "+" : "-"}${t.quantity} ${t.unit}`,
-        t.tx_type === "IN" && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient,
-        t.recorded_by_name]),
-      empty: "No relief goods received or released for this event."
-    });
-    return { meta, kpis, sections, scope, inc, preparedBy: currentUser.full_name };
+    input.value = "";
+    if (isAdmin) await loadAdminThreads(false);
+    else await loadThreadMessages(null, true);
+  } catch (err) {
+    alert(err.message);
   }
+});
 
-  function reportHtml(r) {
-    const table = (s) => `<h2>${esc(s.title)}</h2><table><thead><tr>${s.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>` +
-      (s.rows.length ? s.rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")
-        : `<tr><td colspan="${s.headers.length}" class="rpt-empty">${esc(s.empty)}</td></tr>`) + "</tbody></table>";
-    return `<div class="rpt-head"><h1>CSU NSRC Summary Report</h1><p class="rpt-sub">Caraga State University \u2014 Centralized Incident Intake, Action Monitoring &amp; External Donation Coordination</p></div>` +
-      `<table class="rpt-meta"><tbody>${r.meta.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table>` +
-      `<h2>Key figures</h2><div class="rpt-kpis">${r.kpis.map(([k, v]) => `<div class="rpt-kpi"><b>${esc(v)}</b>${esc(k)}</div>`).join("")}</div>` +
-      r.sections.map(table).join("") +
-      `<div class="rpt-sign"><div>Prepared by: ${esc(r.preparedBy)}</div><div>Noted by:</div></div>` +
-      `<p class="rpt-foot">Generated by the CSU NSRC Tracking System. Figures reflect the database at the time of generation.</p>`;
-  }
-
-  function reportCsv(r) {
-    const q = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const rows = [["CSU NSRC Summary Report"], ...r.meta, [], ["Key figures"], ...r.kpis, []];
-    r.sections.forEach((s) => { rows.push([s.title], s.headers, ...(s.rows.length ? s.rows : [[s.empty]]), []); });
-    return "\ufeff" + rows.map((row) => row.map(q).join(",")).join("\r\n");
-  }
-
-  function showReport() {
-    const ok = !!report;
-    $("reportPrintBtn").classList.toggle("hidden", !ok);
-    $("reportCsvBtn").classList.toggle("hidden", !ok);
-    $("reportHint").classList.toggle("hidden", !ok);
-    $("reportPaper").innerHTML = ok ? reportHtml(report) : '<p class="rpt-empty">No event is selected yet. Record or choose an event first, then generate the report.</p>';
-    openModal("modalReport");
-  }
-  window.openReportModal = function () {
-    report = buildReport(allIncidents.find((i) => i.incident_id === activeIncidentId), dashboardData);
-    showReport();
-  };
-
-  function downloadCsv(r) {
-    const who = r.scope.startsWith("University") ? "University" : currentUser.college_code;
-    const name = `CSU_NSRC_Summary_${slug(who)}_${slug(r.inc.title)}_${new Date().toISOString().slice(0, 10)}.csv`;
-    const url = URL.createObjectURL(new Blob([reportCsv(r)], { type: "text/csv;charset=utf-8" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-  }
-  $("reportCsvBtn").addEventListener("click", () => { if (report) downloadCsv(report); });
-
-  // report for any incident (used by the All Incidents Summary card)
-  window.openIncidentReport = async function (incidentId, mode, btn) {
-    const inc = allIncidents.find((i) => i.incident_id === incidentId);
-    if (!inc) return;
-    const label = btn ? btn.textContent : "";
-    if (btn) { btn.disabled = true; btn.textContent = "Preparing..."; }
-    try {
-      const res = await fetch(`/api/dashboard/${incidentId}`);
-      if (!res.ok) throw new Error("fetch failed");
-      const r = buildReport(inc, await res.json());
-      if (mode === "csv") downloadCsv(r);
-      else { report = r; showReport(); }
-    } catch (_) {
-      alert("Could not prepare the report. Please try again.");
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = label; }
-    }
-  };
-
-  $("reportPrintBtn").addEventListener("click", () => {
-    if (!report) return;
-    const css = document.querySelector('link[rel="stylesheet"]').href;
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>CSU NSRC Summary Report</title><link rel="stylesheet" href="${css}">` +
-      `<style>@page{size:A4;margin:14mm}html,body{background:#fff!important;margin:0!important;padding:0!important;display:block!important}</style></head>` +
-      `<body><div class="rpt">${reportHtml(report)}</div></body></html>`;
-    const frame = document.createElement("iframe");
-    frame.setAttribute("aria-hidden", "true");
-    frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-    frame.onload = () => {
-      const w = frame.contentWindow;
-      w.onafterprint = () => frame.remove();
-      w.focus();
-      w.print();
-      setTimeout(() => frame.remove(), 120000);
-    };
-    document.body.appendChild(frame);
-    frame.srcdoc = doc;
-  });
-})();
-
-
-// --- All incidents summary card (view / print / download any incident's report) ---
-(function setupIncidentSummary() {
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-
-  function render() {
-    const list = allIncidents;
-    const active = list.filter((i) => i.status === "Active").length;
-    const students = list.reduce((a, i) => a + Number(i.student_count || 0), 0);
-    const html =
-      `<div class="kpi-grid" style="margin-bottom:1rem">` +
-      [["Total incidents", list.length], ["Active", active], ["Closed", list.length - active], ["Students affected (all incidents)", students]]
-        .map(([l, v]) => `<div class="kpi-card"><span class="kpi-label">${l}</span><strong class="kpi-value">${v}</strong></div>`).join("") + `</div>` +
-      `<div class="table-responsive"><table><thead><tr><th>Incident</th><th>Hazard type</th><th>Date / period</th><th>Affected students</th><th>Status</th><th>Report</th></tr></thead><tbody>` +
-      (list.length ? list.map((i) => `<tr>
-        <td><strong>${esc(i.title)}</strong>${i.incident_id === activeIncidentId ? ' <span class="badge badge-Received">Selected</span>' : ""}</td>
-        <td>${esc(i.hazard_type)}</td><td>${esc(i.incident_date || "\u2014")}</td><td><strong>${i.student_count}</strong></td>
-        <td><span class="badge ${i.status === "Active" ? "badge-active" : "badge-closed"}">${esc(i.status)}</span></td>
-        <td><div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
-          <button type="button" class="btn btn-outline btn-sm" data-inc-action="view" data-inc-id="${i.incident_id}">View / print</button>
-          <button type="button" class="btn btn-gold btn-sm" data-inc-action="csv" data-inc-id="${i.incident_id}">Download CSV</button>
-        </div></td></tr>`).join("")
-        : `<tr><td colspan="6" class="text-muted">No incidents recorded yet.</td></tr>`) +
-      `</tbody></table></div>`;
-    document.querySelectorAll("[data-incident-summary]").forEach((el) => { el.innerHTML = html; });
-  }
-
-  window.refreshIncidentSummary = async function () {
-    try {
-      const res = await fetch("/api/incidents");
-      if (res.ok) allIncidents = await res.json();
-    } catch (_) {}
-    render();
-  };
-
-  document.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-inc-action]");
-    if (!btn) return;
-    window.openIncidentReport(Number(btn.dataset.incId), btn.dataset.incAction, btn);
-  });
-})();
-
-
+// Boot
+renderSeedInventoryOnBoot();
 checkSession();
-
