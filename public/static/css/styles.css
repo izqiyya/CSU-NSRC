@@ -1,11 +1,5 @@
 /* ==========================================================
-   CSU NSRC Tracking System: stylesheet v2
-   Replaces both the original and styles.css (v1).
-   All original class names are preserved.
-   Optional helpers you can add to your HTML:
-     .nowrap    keep a cell on one line (e.g. student IDs)
-     .num       tabular figures for IDs, contacts, counts
-   Optional font: Public Sans via Google Fonts <link>.
+   CSU NSRC Tracking System
    ========================================================== */
 
 :root {
