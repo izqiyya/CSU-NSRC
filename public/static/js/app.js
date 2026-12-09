@@ -34,6 +34,97 @@ function getHtmlSeedInventory() {
   });
 }
 const htmlSeedInventory = getHtmlSeedInventory();
+
+function getHtmlSeedStudents() {
+  const rows = document.querySelectorAll("#htmlSeedStudents tbody tr");
+  return Array.from(rows).map((tr) => ({
+    record_id: Number(tr.dataset.recordId),
+    incident_title: tr.dataset.incidentTitle || "",
+    submitted_at: tr.dataset.submittedAt || "",
+    college_code: tr.dataset.collegeCode || "",
+    student_id: tr.dataset.studentId || "",
+    full_name: tr.dataset.fullName || "",
+    program: tr.dataset.program || "",
+    address: tr.dataset.address || "",
+    boarding_house: tr.dataset.boardingHouse || "",
+    contact_number: tr.dataset.contact || "",
+    impact_type: tr.dataset.impact || "",
+    current_status: tr.dataset.status || "Submitted",
+    center_name: tr.dataset.shelter || "",
+    assigned_center_id: tr.dataset.shelter ? 1 : null,
+    relief_status: tr.dataset.reliefStatus || "None",
+    relief_item: tr.dataset.reliefItem || "",
+    relief_detail: tr.dataset.reliefDetail || "No relief requested",
+    _isHtmlSeed: true
+  }));
+}
+const htmlSeedStudents = getHtmlSeedStudents();
+
+function toPhtYmd(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 10);
+  const pht = new Date(d.getTime() + 8 * 3600000);
+  return pht.toISOString().slice(0, 10);
+}
+
+function formatPhtTimestamp(isoStr) {
+  if (!isoStr) return "\u2014";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  return d.toLocaleString("en-US", {
+    timeZone: "Asia/Manila",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit"
+  }) + " PHT";
+}
+
+function getHtmlSeedStudentsForIncident(incidentId) {
+  const inc = allIncidents.find((i) => i.incident_id === incidentId);
+  if (!inc) return [];
+  const target = inc.title.trim().toLowerCase();
+  return htmlSeedStudents.filter((s) => s.incident_title.trim().toLowerCase() === target);
+}
+
+function getAllUnifiedRecords() {
+  const records = htmlSeedStudents.map((s) => {
+    const matchedInc = allIncidents.find((i) => i.title.trim().toLowerCase() === s.incident_title.trim().toLowerCase());
+    return {
+      ...s,
+      incident_id: matchedInc ? matchedInc.incident_id : 0,
+      incident_title: matchedInc ? matchedInc.title : s.incident_title,
+      submitted_ymd: toPhtYmd(s.submitted_at)
+    };
+  });
+
+  const seenKeys = new Set(records.map((r) => `${r.incident_title.toLowerCase()}|${r.student_id.toUpperCase()}`));
+  const activeInc = allIncidents.find((i) => i.incident_id === activeIncidentId);
+
+  (dashboardData.students || []).forEach((s) => {
+    const incTitle = activeInc ? activeInc.title : "Active Event";
+    const key = `${incTitle.toLowerCase()}|${String(s.student_id).toUpperCase()}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const createdIso = s.created_at || s.updated_at || new Date().toISOString();
+    const relStatus = s.relief_status || (s.impact_type === "Needs Relief" ? "Requested" : "None");
+    records.push({
+      ...s,
+      incident_id: activeIncidentId || 0,
+      incident_title: incTitle,
+      submitted_at: createdIso,
+      submitted_ymd: toPhtYmd(createdIso),
+      relief_status: relStatus,
+      relief_item: s.relief_item || (relStatus !== "None" ? "Family Food Pack (Rice, Canned Goods, Noodles)" : ""),
+      relief_detail: s.relief_detail || (relStatus !== "None" ? `${s.impact_type} (${relStatus})` : "No relief requested")
+    });
+  });
+
+  return records.sort((a, b) => Date.parse(b.submitted_at || 0) - Date.parse(a.submitted_at || 0));
+}
+
 let pollTimer = null;
 
 
@@ -61,7 +152,7 @@ async function checkSession() {
 
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const username = document.getElementById("loginUsername").value;            // office/college code (unchanged)
+  const username = document.getElementById("loginUsername").value;
   const account_username = document.getElementById("loginAccountUsername").value.trim();
   const password = document.getElementById("loginPassword").value;
   const errBox = document.getElementById("loginError");
@@ -151,7 +242,16 @@ function switchAdminView(viewName) {
 async function loadIncidents() {
   const res = await fetch("/api/incidents");
   if (!res.ok) return;
-  allIncidents = await res.json();
+  const rawIncidents = await res.json();
+  allIncidents = rawIncidents.map((inc) => {
+    const seedCount = htmlSeedStudents.filter(
+      (s) => s.incident_title.trim().toLowerCase() === inc.title.trim().toLowerCase()
+    ).length;
+    return {
+      ...inc,
+      student_count: Number(inc.student_count || 0) + seedCount
+    };
+  });
 
 
   const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
@@ -223,10 +323,37 @@ async function refreshDashboard() {
   const res = await fetch(`/api/dashboard/${activeIncidentId || 0}`);
   if (!res.ok) return;
   dashboardData = await res.json();
+
+  // Merge HTML-seeded inventory items
   const dbItems = dashboardData.inventory || [];
   const dbNames = new Set(dbItems.map((i) => i.item_name.trim().toLowerCase()));
   const extraHtmlItems = htmlSeedInventory.filter((i) => !dbNames.has(i.item_name.trim().toLowerCase()));
   dashboardData.inventory = [...extraHtmlItems, ...dbItems];
+
+  // Merge HTML-seeded student records for the selected incident
+  const dbStudents = dashboardData.students || [];
+  const dbStudentIds = new Set(dbStudents.map((s) => String(s.student_id).toUpperCase()));
+  let seedForEvent = getHtmlSeedStudentsForIncident(activeIncidentId);
+  if (currentUser && currentUser.role !== "CSU_NSRC_ADMIN" && currentUser.college_code) {
+    seedForEvent = seedForEvent.filter((s) => s.college_code === currentUser.college_code);
+  }
+  const extraSeedStudents = seedForEvent.filter((s) => !dbStudentIds.has(String(s.student_id).toUpperCase()));
+  dashboardData.students = [...dbStudents, ...extraSeedStudents];
+
+  // Recompute per-college stats so Summary Across All 7 CSU Colleges always reflects merged records
+  if (Array.isArray(dashboardData.college_stats)) {
+    dashboardData.college_stats = dashboardData.college_stats.map((c) => {
+      const colStudents = dashboardData.students.filter((s) => s.college_code === c.college_code);
+      return {
+        ...c,
+        total_affected: colStudents.length,
+        submitted: colStudents.filter((s) => s.current_status === "Submitted").length,
+        in_progress: colStudents.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
+        sheltered: colStudents.filter((s) => s.current_status === "Assisted / Sheltered").length,
+        resolved: colStudents.filter((s) => s.current_status === "Resolved").length
+      };
+    });
+  }
 
 
   if (currentUser.role === "CSU_NSRC_ADMIN") {
@@ -255,10 +382,14 @@ function renderAdminPortal() {
 
   const stats = dashboardData.college_stats;
   const totalAffected = stats.reduce((a, b) => a + b.total_affected, 0);
-  const totalReleased = dashboardData.transactions
+  const dbReleased = dashboardData.transactions
     .filter((t) => t.tx_type === "OUT")
     .reduce((a, b) => a + (b.quantity || 0), 0);
-  const totalReliefRequests = dashboardData.students.filter((s) => s.impact_type === "Needs Relief").length;
+  const seedReleased = dashboardData.students.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
+  const totalReleased = dbReleased + seedReleased;
+  const totalReliefRequests = dashboardData.students.filter(
+    (s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None")
+  ).length;
   const totalIncidents = allIncidents.length;
   const totalResolved = stats.reduce((a, b) => a + b.resolved, 0);
 
@@ -296,6 +427,7 @@ function renderAdminPortal() {
   renderReliefGoodsView();
   renderIncidentsRecordsView();
   if (window.refreshIncidentSummary) window.refreshIncidentSummary();
+  if (window.refreshRecordFilter) window.refreshRecordFilter();
 }
 
 
@@ -435,7 +567,7 @@ function renderEvacuationRecordsView() {
 
 
   const shelteredBody = document.getElementById("shelteredStudentsBody");
-  const sheltered = dashboardData.students.filter((s) => s.assigned_center_id);
+  const sheltered = dashboardData.students.filter((s) => s.assigned_center_id || s.center_name);
   if (sheltered.length === 0) {
     shelteredBody.innerHTML = `<tr><td colspan="8" class="text-muted">No students assigned to evacuation centers yet.</td></tr>`;
   } else {
@@ -564,11 +696,15 @@ function renderIncidentsRecordsView() {
 function renderCollegePortal() {
   const students = dashboardData.students;
   const totalAffected = students.length;
-  const totalReleased = dashboardData.transactions
+  const dbReleased = dashboardData.transactions
     .filter((t) => t.tx_type === "OUT")
     .reduce((a, b) => a + (b.quantity || 0), 0);
-  const collegeRequests = students.filter((s) => s.impact_type === "Needs Relief").length;
-  const evacuatedCount = students.filter((s) => s.assigned_center_id || s.current_status === "Assisted / Sheltered").length;
+  const seedReleased = students.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
+  const totalReleased = dbReleased + seedReleased;
+  const collegeRequests = students.filter(
+    (s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None")
+  ).length;
+  const evacuatedCount = students.filter((s) => s.assigned_center_id || s.center_name || s.current_status === "Assisted / Sheltered").length;
   const totalResolved = students.filter((s) => s.current_status === "Resolved").length;
 
 
@@ -676,7 +812,7 @@ function openCollegeKpiModal(type) {
     }
   } else if (type === "relief") {
     titleEl.textContent = `${currentUser.college_code} — Relief Goods, Requests & Releases`;
-    const reqStudents = students.filter((s) => s.impact_type === "Needs Relief");
+    const reqStudents = students.filter((s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None"));
     const releases = dashboardData.transactions.filter((t) => t.tx_type === "OUT");
     const items = dashboardData.inventory;
 
@@ -700,12 +836,12 @@ function openCollegeKpiModal(type) {
       <h4 class="sub-heading">${currentUser.college_code} Relief Requests (${reqStudents.length})</h4>
       <div class="table-responsive" style="margin-bottom:1rem;">
         <table>
-          <thead><tr><th>Student ID</th><th>Full Name</th><th>Status</th></tr></thead>
+          <thead><tr><th>Student ID</th><th>Full Name</th><th>Relief Allocation</th><th>Status</th></tr></thead>
           <tbody>
             ${
               reqStudents.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief requests from ${currentUser.college_code} yet.</td></tr>`
-                : reqStudents.map((s) => `<tr><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.current_status}</td></tr>`).join("")
+                ? `<tr><td colspan="4" class="text-muted">No relief requests from ${currentUser.college_code} yet.</td></tr>`
+                : reqStudents.map((s) => `<tr><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.relief_detail || s.impact_type}</td><td>${s.current_status}</td></tr>`).join("")
             }
           </tbody>
         </table>
@@ -719,7 +855,7 @@ function openCollegeKpiModal(type) {
           <tbody>
             ${
               releases.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief goods released yet.</td></tr>`
+                ? `<tr><td colspan="3" class="text-muted">No additional warehouse transactions recorded yet.</td></tr>`
                 : releases.map((r) => `<tr><td><strong>${r.item_name}</strong></td><td>${r.quantity} ${r.unit}</td><td>${r.source_or_recipient}</td></tr>`).join("")
             }
           </tbody>
@@ -728,7 +864,7 @@ function openCollegeKpiModal(type) {
   } else if (type === "evacuation") {
     titleEl.textContent = `${currentUser.college_code} — Evacuation Centers & Sheltered Students`;
     const centers = dashboardData.evacuation_centers;
-    const shelteredStudents = students.filter((s) => s.assigned_center_id || s.current_status === "Assisted / Sheltered");
+    const shelteredStudents = students.filter((s) => s.assigned_center_id || s.center_name || s.current_status === "Assisted / Sheltered");
 
 
     bodyEl.innerHTML = `
@@ -742,7 +878,7 @@ function openCollegeKpiModal(type) {
                 ? `<tr><td colspan="5" class="text-muted">No evacuation centers recorded yet.</td></tr>`
                 : centers
                     .map((c) => {
-                      const myCount = students.filter((s) => s.assigned_center_id === c.center_id).length;
+                      const myCount = students.filter((s) => s.assigned_center_id === c.center_id || s.center_name === c.name).length;
                       return `<tr>
                         <td><strong>${c.name}</strong></td>
                         <td>${c.location}</td>
@@ -857,37 +993,25 @@ function openAdminKpiModal(type) {
     }
   } else if (type === "relief") {
     titleEl.textContent = "Relief Goods — Released Over Requests";
-    const reqStudents = students.filter((s) => s.impact_type === "Needs Relief");
+    const reqStudents = students.filter((s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None"));
     const releases = dashboardData.transactions.filter((t) => t.tx_type === "OUT");
-    const totalReleasedQty = releases.reduce((a, b) => a + (b.quantity || 0), 0);
+    const seedReleased = students.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
+    const totalReleasedQty = releases.reduce((a, b) => a + (b.quantity || 0), 0) + seedReleased;
 
 
     bodyEl.innerHTML = `
       <div class="summary-box">
         <strong>Summary Ratio:</strong> ${totalReleasedQty} released / ${reqStudents.length} student relief requests
       </div>
-      <h4 class="sub-heading">Relief Goods Released (${releases.length})</h4>
-      <div class="table-responsive" style="margin-bottom:1rem;">
-        <table>
-          <thead><tr><th>Item</th><th>Quantity Released</th><th>Recipient</th></tr></thead>
-          <tbody>
-            ${
-              releases.length === 0
-                ? `<tr><td colspan="3" class="text-muted">No relief goods released yet.</td></tr>`
-                : releases.map((r) => `<tr><td><strong>${r.item_name}</strong></td><td>${r.quantity} ${r.unit}</td><td>${r.source_or_recipient}</td></tr>`).join("")
-            }
-          </tbody>
-        </table>
-      </div>
-      <h4 class="sub-heading">Students Requesting Relief (${reqStudents.length})</h4>
+      <h4 class="sub-heading">Students Requesting / Receiving Relief (${reqStudents.length})</h4>
       <div class="table-responsive">
         <table>
-          <thead><tr><th>College</th><th>Student ID</th><th>Full Name</th><th>Status</th></tr></thead>
+          <thead><tr><th>College</th><th>Student ID</th><th>Full Name</th><th>Relief Allocation</th><th>Status</th></tr></thead>
           <tbody>
             ${
               reqStudents.length === 0
-                ? `<tr><td colspan="4" class="text-muted">No students requesting relief yet.</td></tr>`
-                : reqStudents.map((s) => `<tr><td><strong>${s.college_code}</strong></td><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.current_status}</td></tr>`).join("")
+                ? `<tr><td colspan="5" class="text-muted">No students requesting relief yet.</td></tr>`
+                : reqStudents.map((s) => `<tr><td><strong>${s.college_code}</strong></td><td><code>${s.student_id}</code></td><td><strong>${s.full_name}</strong></td><td>${s.relief_detail || s.impact_type}</td><td>${s.current_status}</td></tr>`).join("")
             }
           </tbody>
         </table>
@@ -1066,7 +1190,21 @@ function openEditStudentModal(recordId) {
 
 document.getElementById("editStudentForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const recordId = document.getElementById("editRecordId").value;
+  const recordId = Number(document.getElementById("editRecordId").value);
+  const student = dashboardData.students.find((s) => s.record_id === recordId);
+
+  if (student && student._isHtmlSeed) {
+    student.full_name = document.getElementById("editFullName").value;
+    student.program = document.getElementById("editProgram").value;
+    student.address = document.getElementById("editAddress").value;
+    student.boarding_house = document.getElementById("editBoardingHouse").value;
+    student.contact_number = document.getElementById("editContactNumber").value;
+    student.impact_type = document.getElementById("editImpactType").value;
+    closeModal("modalEditStudent");
+    renderCollegePortal();
+    return;
+  }
+
   const payload = {
     full_name: document.getElementById("editFullName").value,
     program: document.getElementById("editProgram").value,
@@ -1092,7 +1230,8 @@ document.getElementById("editStudentForm").addEventListener("submit", async (e) 
 
 // NSRC Action & Audit Logs Modal
 async function openCaseModal(recordId) {
-  const student = dashboardData.students.find((s) => s.record_id === recordId);
+  const student = dashboardData.students.find((s) => s.record_id === recordId)
+    || htmlSeedStudents.find((s) => s.record_id === recordId);
   if (!student) return;
 
 
@@ -1106,6 +1245,7 @@ async function openCaseModal(recordId) {
     Program: ${student.program}<br>
     Address: ${student.address} ${student.boarding_house ? `| Boarding House: ${student.boarding_house}` : ""}<br>
     Contact: ${student.contact_number || "N/A"} | Impact: <strong>${student.impact_type}</strong><br>
+    Relief Goods: ${student.relief_detail || "None"}<br>
     Current Status: <strong>${student.current_status}</strong>
   `;
 
@@ -1117,6 +1257,16 @@ async function openCaseModal(recordId) {
       .map((c) => `<option value="${c.center_id}">${c.name} (${c.max_capacity - c.current_occupancy} slots)</option>`)
       .join("");
 
+
+  if (student._isHtmlSeed) {
+    document.getElementById("caseLogsList").innerHTML = `
+      <div class="audit-item">
+        <strong>${student.current_status}</strong> — <span class="text-muted">by CSU-${student.college_code} (${formatPhtTimestamp(student.submitted_at)})</span>
+        <div>Submitted college report for ${student.incident_title}. ${student.relief_detail || ""}</div>
+      </div>`;
+    openModal("modalCase");
+    return;
+  }
 
   const logRes = await fetch(`/api/students/${recordId}/logs`);
   const logs = await logRes.json();
@@ -1137,7 +1287,22 @@ async function openCaseModal(recordId) {
 
 document.getElementById("caseUpdateForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const recordId = document.getElementById("caseRecordId").value;
+  const recordId = Number(document.getElementById("caseRecordId").value);
+  const seedStudent = htmlSeedStudents.find((s) => s.record_id === recordId);
+
+  if (seedStudent) {
+    seedStudent.current_status = document.getElementById("caseStatusSelect").value;
+    const centerSel = document.getElementById("caseCenterSelect");
+    if (centerSel.value) {
+      seedStudent.assigned_center_id = Number(centerSel.value);
+      seedStudent.center_name = centerSel.options[centerSel.selectedIndex].text.split(" (")[0];
+    }
+    document.getElementById("caseActionNotes").value = "";
+    closeModal("modalCase");
+    await refreshDashboard();
+    return;
+  }
+
   const payload = {
     status: document.getElementById("caseStatusSelect").value,
     assigned_center_id: document.getElementById("caseCenterSelect").value || null,
@@ -1320,7 +1485,6 @@ function exportAftermathReport(incidentId) {
   const loginForm = $("loginForm");
   const registerForm = $("registerForm");
 
-  // Reuse the office list from the sign-in dropdown (includes CSU-NSRC)
   $("regEntity").innerHTML =
     '<option value="" disabled selected>-- Select Office or College --</option>' +
     Array.from($("loginUsername").options)
@@ -1332,7 +1496,6 @@ function exportAftermathReport(incidentId) {
     loginForm.classList.toggle("hidden", which !== "login");
     registerForm.classList.toggle("hidden", which !== "register");
   }
-  // CSU-NSRC accounts need an office (ERT / Student Engagement and Linkages) and an access code
   $("regEntity").addEventListener("change", () => {
     $("regNsrcExtra").classList.toggle("hidden", $("regEntity").value !== "CSU-NSRC");
   });
@@ -1471,7 +1634,6 @@ function exportAftermathReport(incidentId) {
   let threads = [];
   let lastCount = -1;
 
-  // ---- account chip (avatar + dropdown card) ----
   window.renderAccountChip = function () {
     if (!currentUser) return;
     const name = currentUser.full_name || currentUser.username;
@@ -1500,7 +1662,6 @@ function exportAftermathReport(incidentId) {
   document.addEventListener("click", (e) => { if (!e.target.closest(".account-dropdown")) closeAccountMenus(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAccountMenus(); });
 
-  // ---- unread badge + polling ----
   async function refreshUnread() {
     try {
       const res = await fetch("/api/messages/unread");
@@ -1531,7 +1692,6 @@ function exportAftermathReport(incidentId) {
     closeModal("modalMessages");
   };
 
-  // ---- conversation list (admin) ----
   function renderThreads() {
     const q = $("msgSearch").value.trim().toLowerCase();
     const list = threads.filter((t) => `${t.college_code} ${t.username} ${t.full_name}`.toLowerCase().includes(q));
@@ -1561,7 +1721,6 @@ function exportAftermathReport(incidentId) {
     loadThread(true);
   });
 
-  // ---- messages in the open conversation ----
   async function loadThread(forceScroll) {
     const list = $("msgList");
     if (isAdmin() && !activeThreadId) {
@@ -1575,7 +1734,7 @@ function exportAftermathReport(incidentId) {
     const res = await fetch(isAdmin() ? `/api/messages?with=${activeThreadId}` : "/api/messages");
     if (!res.ok) return;
     const msgs = await res.json();
-    if (msgs.length === lastCount && !forceScroll) return;   // nothing new: don't redraw
+    if (msgs.length === lastCount && !forceScroll) return;
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     list.innerHTML = msgs.length
       ? msgs.map((m) => {
@@ -1608,7 +1767,6 @@ function exportAftermathReport(incidentId) {
     $("msgInput").focus();
   };
 
-  // ---- sending ----
   async function sendMessage() {
     const input = $("msgInput");
     const body = input.value.trim();
@@ -1780,7 +1938,6 @@ function exportAftermathReport(incidentId) {
       </div>`;
   }
 
-  // --- Central Admin: Relief Goods Inventory Stock (Arrival Date + Admin-set Expiration Date) ---
   function renderAdminReliefInventory() {
     renderExpiryAlertBox("adminInvExpiryAlert", true);
     const invBody = $("inventoryTableBody");
@@ -1904,7 +2061,6 @@ function exportAftermathReport(incidentId) {
     }
   });
 
-  // --- College Focal Portal: Read-Only View of Inventory & Admin-Set Expiration Dates ---
   function compare(type, a, b, dir) {
     const empty = (v) => v === null || v === undefined || v === "";
     if (empty(a) && empty(b)) return 0;
@@ -2035,7 +2191,8 @@ function exportAftermathReport(incidentId) {
     if (!inc) return null;
     const S = data.students;
     const count = (st) => S.filter((s) => s.current_status === st).length;
-    const released = data.transactions.filter((t) => t.tx_type === "OUT").reduce((a, t) => a + num(t.quantity), 0);
+    const released = data.transactions.filter((t) => t.tx_type === "OUT").reduce((a, t) => a + num(t.quantity), 0)
+      + S.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
     const received = data.transactions.filter((t) => t.tx_type === "IN").reduce((a, t) => a + num(t.quantity), 0);
     const scope = admin ? "University-wide (all 7 colleges)" : `${currentUser.college_code} \u2014 ${currentUser.college_name}`;
 
@@ -2054,8 +2211,8 @@ function exportAftermathReport(incidentId) {
       ["Action in progress", count("Action in Progress")],
       ["Assisted / sheltered", count("Assisted / Sheltered")],
       ["Resolved", count("Resolved")],
-      ["In evacuation centers", S.filter((s) => s.assigned_center_id).length],
-      ["Relief requests (students)", S.filter((s) => s.impact_type === "Needs Relief").length],
+      ["In evacuation centers", S.filter((s) => s.assigned_center_id || s.center_name).length],
+      ["Relief requests (students)", S.filter((s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None")).length],
       ["Relief units released", released],
       ["Relief units received", received]
     ];
@@ -2092,16 +2249,6 @@ function exportAftermathReport(incidentId) {
       headers: ["Item", "Category", "Stock on hand", "Total received", "Total released", "Last received", "Last released"],
       rows: data.inventory.map((i) => [i.item_name, i.category, `${i.quantity_on_hand} ${i.unit}`, `${num(i.total_received)} ${i.unit}`, `${num(i.total_released)} ${i.unit}`, fmt(i.last_received_at), fmt(i.last_released_at)]),
       empty: "No relief items recorded."
-    });
-    sections.push({
-      title: "Relief goods received and released (this event)",
-      headers: ["Date", "Movement", "Item", "Quantity", "Source / recipient", "Recorded by"],
-      rows: data.transactions.map((t) => [
-        fmt(t.logged_at), t.tx_type === "IN" ? "Received" : "Released", t.item_name,
-        `${t.tx_type === "IN" ? "+" : "-"}${t.quantity} ${t.unit}`,
-        t.tx_type === "IN" && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient,
-        t.recorded_by_name]),
-      empty: "No relief goods received or released for this event."
     });
     return { meta, kpis, sections, scope, inc, preparedBy: currentUser.full_name };
   }
@@ -2148,7 +2295,6 @@ function exportAftermathReport(incidentId) {
   }
   $("reportCsvBtn").addEventListener("click", () => { if (report) downloadCsv(report); });
 
-  // report for any incident (used by the All Incidents Summary card)
   window.openIncidentReport = async function (incidentId, mode, btn) {
     const inc = allIncidents.find((i) => i.incident_id === incidentId);
     if (!inc) return;
@@ -2157,7 +2303,28 @@ function exportAftermathReport(incidentId) {
     try {
       const res = await fetch(`/api/dashboard/${incidentId}`);
       if (!res.ok) throw new Error("fetch failed");
-      const r = buildReport(inc, await res.json());
+      const rawData = await res.json();
+      const dbStudents = rawData.students || [];
+      const dbIds = new Set(dbStudents.map((s) => String(s.student_id).toUpperCase()));
+      let seedList = getHtmlSeedStudentsForIncident(incidentId);
+      if (currentUser && currentUser.role !== "CSU_NSRC_ADMIN" && currentUser.college_code) {
+        seedList = seedList.filter((s) => s.college_code === currentUser.college_code);
+      }
+      rawData.students = [...dbStudents, ...seedList.filter((s) => !dbIds.has(String(s.student_id).toUpperCase()))];
+      if (Array.isArray(rawData.college_stats)) {
+        rawData.college_stats = rawData.college_stats.map((c) => {
+          const cs = rawData.students.filter((s) => s.college_code === c.college_code);
+          return {
+            ...c,
+            total_affected: cs.length,
+            submitted: cs.filter((s) => s.current_status === "Submitted").length,
+            in_progress: cs.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
+            sheltered: cs.filter((s) => s.current_status === "Assisted / Sheltered").length,
+            resolved: cs.filter((s) => s.current_status === "Resolved").length
+          };
+        });
+      }
+      const r = buildReport(inc, rawData);
       if (mode === "csv") downloadCsv(r);
       else { report = r; showReport(); }
     } catch (_) {
@@ -2189,17 +2356,16 @@ function exportAftermathReport(incidentId) {
 })();
 
 
-// --- All incidents summary card (view / print / download any incident's report) ---
+// --- Original Clean All Incidents Summary Card ---
 (function setupIncidentSummary() {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
-  function render() {
-    const list = allIncidents;
+  function render(list) {
     const active = list.filter((i) => i.status === "Active").length;
     const students = list.reduce((a, i) => a + Number(i.student_count || 0), 0);
     const html =
       `<div class="kpi-grid" style="margin-bottom:1rem">` +
-      [["Total incidents", list.length], ["Active", active], ["Closed", list.length - active], ["Students affected (all incidents)", students]]
+      [["Total incidents", list.length], ["Active", active], ["Closed", list.length - active], ["Students affected (all events)", students]]
         .map(([l, v]) => `<div class="kpi-card"><span class="kpi-label">${l}</span><strong class="kpi-value">${v}</strong></div>`).join("") + `</div>` +
       `<div class="table-responsive"><table><thead><tr><th>Incident</th><th>Hazard type</th><th>Date / period</th><th>Affected students</th><th>Status</th><th>Report</th></tr></thead><tbody>` +
       (list.length ? list.map((i) => `<tr>
@@ -2218,9 +2384,17 @@ function exportAftermathReport(incidentId) {
   window.refreshIncidentSummary = async function () {
     try {
       const res = await fetch("/api/incidents");
-      if (res.ok) allIncidents = await res.json();
+      if (res.ok) {
+        const raw = await res.json();
+        allIncidents = raw.map((inc) => {
+          const seedCount = htmlSeedStudents.filter(
+            (s) => s.incident_title.trim().toLowerCase() === inc.title.trim().toLowerCase()
+          ).length;
+          return { ...inc, student_count: Number(inc.student_count || 0) + seedCount };
+        });
+      }
     } catch (_) {}
-    render();
+    render(allIncidents);
   };
 
   document.addEventListener("click", (e) => {
@@ -2231,5 +2405,243 @@ function exportAftermathReport(incidentId) {
 })();
 
 
-checkSession();
+// --- Filter Affected Student Records (Date-Only PHT Calendar Filter + CSV Export) ---
+(function setupRecordFilter() {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
+  const flt = {
+    dateYmd: "",
+    calOpen: false,
+    calMonth: new Date(2026, 11, 1) // Defaults to Dec 2026
+  };
+
+  function renderCalendar(records) {
+    const calEl = $("fltCal");
+    if (!calEl) return;
+    if (!flt.calOpen) {
+      calEl.classList.add("hidden");
+      $("fltDateBtn").setAttribute("aria-expanded", "false");
+      return;
+    }
+
+    const datesWithRecords = new Set(records.map((r) => r.submitted_ymd).filter(Boolean));
+    const y = flt.calMonth.getFullYear();
+    const mo = flt.calMonth.getMonth();
+    const firstDay = new Date(y, mo, 1).getDay();
+    const daysInMonth = new Date(y, mo + 1, 0).getDate();
+    const totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
+
+    let cells = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+      .map((d) => `<div class="cal-dow">${d}</div>`)
+      .join("");
+
+    for (let i = 0; i < totalCells; i++) {
+      const d = new Date(y, mo, 1 - firstDay + i);
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const hasData = datesWithRecords.has(ymd);
+      const isSelected = flt.dateYmd === ymd;
+      const cls = [
+        "cal-day",
+        d.getMonth() !== mo ? "muted" : "",
+        hasData ? "has-data" : "no-data",
+        isSelected ? "selected" : ""
+      ].filter(Boolean).join(" ");
+
+      cells += `<button type="button" class="${cls}" ${
+        hasData
+          ? `data-flt-cal-pick="${ymd}"`
+          : 'disabled aria-disabled="true" title="No submitted records on this date"'
+      }>${d.getDate()}</button>`;
+    }
+
+    calEl.innerHTML = `
+      <div class="cal-head">
+        <strong>${flt.calMonth.toLocaleDateString([], { month: "long", year: "numeric" })} (PHT)</strong>
+        <div class="cal-nav">
+          <button type="button" data-flt-cal-nav="-1" aria-label="Previous month">&lsaquo;</button>
+          <button type="button" data-flt-cal-nav="1" aria-label="Next month">&rsaquo;</button>
+        </div>
+      </div>
+      <div class="cal-grid">${cells}</div>
+      <div class="cal-legend">
+        <span><i class="cal-dot cal-dot-green"></i>Has Reports</span>
+        <span><i class="cal-dot cal-dot-gray"></i>No Reports (Disabled)</span>
+      </div>
+      <button type="button" class="cal-clear-btn" data-flt-cal-clear="1">Show All Dates</button>
+    `;
+    calEl.classList.remove("hidden");
+    $("fltDateBtn").setAttribute("aria-expanded", "true");
+  }
+
+  function getFilteredRecords() {
+    const records = getAllUnifiedRecords();
+    if (!flt.dateYmd) return records;
+    return records.filter((r) => r.submitted_ymd === flt.dateYmd);
+  }
+
+  function renderFilterTable() {
+    const allRecords = getAllUnifiedRecords();
+    renderCalendar(allRecords);
+
+    const rows = getFilteredRecords();
+    const dateBtn = $("fltDateBtn");
+    const dateLabel = $("fltDateLabel");
+    if (dateBtn && dateLabel) {
+      dateBtn.classList.toggle("has-date", Boolean(flt.dateYmd));
+      dateLabel.innerHTML = flt.dateYmd
+        ? `${new Date(flt.dateYmd + "T00:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} &#128197;`
+        : "All dates &#128197;";
+    }
+
+    const countEl = $("fltCount");
+    if (countEl) {
+      countEl.textContent = `Showing ${rows.length} of ${allRecords.length} submitted record(s)`;
+    }
+
+    const tbody = $("fltBody");
+    if (!tbody) return;
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="10" class="text-muted">No student records submitted on the selected date.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows.map((r) => {
+      const badgeKey = r.current_status.split(" ")[0];
+      const relBadge = r.relief_status === "Released"
+        ? `<span class="badge badge-active">Released</span>`
+        : r.relief_status === "Requested"
+          ? `<span class="badge badge-Submitted">Requested</span>`
+          : `<span class="badge badge-closed">None</span>`;
+
+      return `
+        <tr>
+          <td class="nowrap">${esc(formatPhtTimestamp(r.submitted_at))}</td>
+          <td><strong>${esc(r.incident_title)}</strong></td>
+          <td><strong>${esc(r.college_code)}</strong></td>
+          <td><code>${esc(r.student_id)}</code></td>
+          <td><strong>${esc(r.full_name)}</strong></td>
+          <td>${esc(r.program)}</td>
+          <td>${esc(r.address)}</td>
+          <td>${esc(r.impact_type)}</td>
+          <td>${relBadge}<div class="text-sm text-muted" style="margin-top:2px;">${esc(r.relief_detail)}</div></td>
+          <td><span class="badge badge-${badgeKey}">${esc(r.current_status)}</span></td>
+        </tr>`;
+    }).join("");
+  }
+
+  function bindEvents() {
+    const btn = $("fltDateBtn");
+    if (btn) {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        flt.calOpen = !flt.calOpen;
+        renderCalendar(getAllUnifiedRecords());
+      });
+    }
+
+    const cal = $("fltCal");
+    if (cal) {
+      cal.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const nav = e.target.closest("[data-flt-cal-nav]");
+        if (nav) {
+          flt.calMonth = new Date(flt.calMonth.getFullYear(), flt.calMonth.getMonth() + Number(nav.dataset.fltCalNav), 1);
+          renderCalendar(getAllUnifiedRecords());
+          return;
+        }
+        const pick = e.target.closest("[data-flt-cal-pick]");
+        if (pick) {
+          flt.dateYmd = pick.dataset.fltCalPick;
+          flt.calOpen = false;
+          renderFilterTable();
+          return;
+        }
+        if (e.target.closest("[data-flt-cal-clear]")) {
+          flt.dateYmd = "";
+          flt.calOpen = false;
+          renderFilterTable();
+        }
+      });
+    }
+
+    document.addEventListener("click", (e) => {
+      if (flt.calOpen && !e.target.closest("#fltDateWrap")) {
+        flt.calOpen = false;
+        renderCalendar(getAllUnifiedRecords());
+      }
+    });
+
+    const resetBtn = $("fltReset");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        flt.dateYmd = "";
+        flt.calOpen = false;
+        renderFilterTable();
+      });
+    }
+
+    const csvBtn = $("fltCsv");
+    if (csvBtn) {
+      csvBtn.addEventListener("click", () => {
+        const rows = getFilteredRecords();
+        const q = (v) => {
+          const s = String(v ?? "");
+          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const headers = [
+          "Date Submitted (PHT)",
+          "Incident",
+          "College",
+          "Student ID",
+          "Full Name",
+          "Program",
+          "Address",
+          "Boarding House",
+          "Contact Number",
+          "Impact / Need",
+          "Relief Status",
+          "Relief Details",
+          "NSRC Status",
+          "Shelter"
+        ];
+        const csvLines = [
+          headers,
+          ...rows.map((r) => [
+            formatPhtTimestamp(r.submitted_at),
+            r.incident_title,
+            r.college_code,
+            r.student_id,
+            r.full_name,
+            r.program,
+            r.address,
+            r.boarding_house || "",
+            r.contact_number || "",
+            r.impact_type,
+            r.relief_status,
+            r.relief_detail,
+            r.current_status,
+            r.center_name || ""
+          ])
+        ];
+        const csvText = "\ufeff" + csvLines.map((line) => line.map(q).join(",")).join("\r\n");
+        const suffix = flt.dateYmd ? flt.dateYmd : "All_Dates";
+        const url = URL.createObjectURL(new Blob([csvText], { type: "text/csv;charset=utf-8" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `CSU_NSRC_Filtered_Records_${suffix}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      });
+    }
+  }
+
+  bindEvents();
+  window.refreshRecordFilter = renderFilterTable;
+})();
+
+
+// Initialize session check on load
+checkSession();

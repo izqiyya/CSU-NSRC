@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=21" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -234,14 +234,56 @@
           </section>
 
 
+          <!-- ORIGINAL CLEAN ALL INCIDENTS SUMMARY -->
           <section class="card incident-summary-card">
+            <div class="card-header">
+              <div>
+                <h2>All Incidents Summary</h2>
+                <p class="text-muted text-sm">Choose an incident to view, print, or download its summary report.</p>
+              </div>
+            </div>
+            <div data-incident-summary></div>
+          </section>
+
+        <!-- RECORD FILTER (DATE-ONLY FILTER + PHT CALENDAR + CSV EXPORT) -->
+        <section class="card" id="recordFilterCard">
           <div class="card-header">
             <div>
-              <h2>All Incidents Summary</h2>
-              <p class="text-muted text-sm">Choose an incident to view, print, or download its summary report.</p>
+              <h2>Affected Student Records</h2>
+              <p class="text-muted text-sm">Click the Date header below to pick a submission date (gray dates have no records), and download the filtered records in CSV.</p>
+            </div>
+            <div class="flt-actions">
+              <span id="fltCount" class="text-sm text-muted">Loading records...</span>
+              <button type="button" class="btn btn-outline" id="fltReset">Reset Filter</button>
+              <button type="button" class="btn btn-gold flt-btn" id="fltCsv">Download CSV</button>
             </div>
           </div>
-          <div data-incident-summary></div>
+
+          <div class="table-responsive flt-scroll">
+            <table class="flt-table">
+              <thead>
+                <tr>
+                  <th class="th-flt-wrap" id="fltDateWrap">
+                    <button type="button" class="th-flt-btn" id="fltDateBtn" aria-expanded="false">
+                      <span>Date</span>
+                      <span class="th-flt-tag" id="fltDateLabel">All dates &#128197;</span>
+                    </button>
+                    <div class="cal-pop hidden" id="fltCal"></div>
+                  </th>
+                  <th class="th-plain">Incident</th>
+                  <th class="th-plain">College</th>
+                  <th class="th-plain">Student ID</th>
+                  <th class="th-plain">Full Name</th>
+                  <th class="th-plain">Program</th>
+                  <th class="th-plain">Address</th>
+                  <th class="th-plain">Impact</th>
+                  <th class="th-plain">Relief Goods</th>
+                  <th class="th-plain">NSRC Status</th>
+                </tr>
+              </thead>
+              <tbody id="fltBody"></tbody>
+            </table>
+          </div>
         </section>
 
         <section class="card">
@@ -922,6 +964,42 @@
 
 
   <!-- ===================================================================== -->
+  <!-- HTML-ONLY SEEDED STUDENT RECORDS (18 ACCOUNTS, 2025 TO DEC 10, 2026)  -->
+  <!-- ===================================================================== -->
+  <table id="htmlSeedStudents" class="hidden" aria-hidden="true">
+    <tbody>
+      <!-- Date Cluster 1: Dec 10, 2026 (5 submissions — Today) -->
+      <tr data-record-id="9001" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-10T11:45:00+08:00" data-college-code="COFES" data-student-id="231-01984" data-full-name="Soriano, Gabriel Andre T." data-program="BS Environmental Science" data-address="Purok 2, Brgy. Ampayon, Butuan City" data-boarding-house="CHED Front Boarding House" data-contact="0917-412-8831" data-impact="Needs Relief" data-status="Submitted" data-shelter="" data-relief-status="Requested" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs), Bottled Drinking Water (1 case)"></tr>
+      <tr data-record-id="9002" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-10T11:10:00+08:00" data-college-code="CHASS" data-student-id="241-01208" data-full-name="Magno, Camille Andrea P." data-program="BS Psychology" data-address="Purok 1, Brgy. Ampayon, Butuan City" data-boarding-house="Villa Verde Dormitory" data-contact="0918-524-9012" data-impact="Displaced" data-status="Received / Verified" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Folding Sleeping Mat & Fleece Blanket Set (1 set), Student Hygiene Kit (1 kit)"></tr>
+      <tr data-record-id="9003" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-10T10:35:00+08:00" data-college-code="CED" data-student-id="221-01675" data-full-name="Castillo, Jomar Vincent L." data-program="Bachelor of Elementary Education" data-address="Purok 3, Brgy. Ampayon, Butuan City" data-boarding-house="Rosales Student Lodge" data-contact="0927-631-4429" data-impact="Needs Relief" data-status="Action in Progress" data-shelter="" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (1 pack)"></tr>
+      <tr data-record-id="9004" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-10T10:05:00+08:00" data-college-code="CEGS" data-student-id="211-02411" data-full-name="Tolentino, Alyssa Marie R." data-program="BS Electronics Engineering" data-address="Purok 2, Brgy. Ampayon, Butuan City" data-boarding-house="CHED Corner Ladies Dorm" data-contact="0935-781-2204" data-impact="Displaced" data-status="Assisted / Sheltered" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit)"></tr>
+      <tr data-record-id="9005" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-10T09:40:00+08:00" data-college-code="CAA" data-student-id="241-00912" data-full-name="Dizon, Paolo Miguel S." data-program="BS Agricultural and Biosystems Engineering" data-address="Purok 4, Brgy. Ampayon, Butuan City" data-boarding-house="Santos Boarding House" data-contact="0945-890-3317" data-impact="Needs Relief" data-status="Submitted" data-shelter="" data-relief-status="Requested" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs)"></tr>
+
+      <!-- Date Cluster 2: Dec 9, 2026 (4 submissions) -->
+      <tr data-record-id="9006" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-09T17:20:00+08:00" data-college-code="CCIS" data-student-id="221-01104" data-full-name="Reyes, Katrina Mae D." data-program="BS Information Technology" data-address="Purok 2, Brgy. Ampayon, Butuan City" data-boarding-house="CHED Front Boarding House" data-contact="0917-309-1182" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack), Student Hygiene Kit (1 kit)"></tr>
+      <tr data-record-id="9007" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-09T16:15:00+08:00" data-college-code="CMNS" data-student-id="231-00547" data-full-name="Villanueva, Mark Joshua B." data-program="BS Biology" data-address="Purok 1, Brgy. Ampayon, Butuan City" data-boarding-house="Green Gate Dormitory" data-contact="0919-642-7740" data-impact="Injured" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="First Aid &amp; Trauma Dressing Kit" data-relief-detail="First Aid & Trauma Dressing Kit (1 kit)"></tr>
+      <tr data-record-id="9008" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-09T15:05:00+08:00" data-college-code="CEGS" data-student-id="201-03118" data-full-name="Bautista, Christian Paul G." data-program="BS Civil Engineering" data-address="Purok 2, Brgy. Ampayon, Butuan City" data-boarding-house="Mabuhay Student Inn" data-contact="0926-514-6623" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Bottled Drinking Water (500ml x 24)" data-relief-detail="Bottled Drinking Water (1 case), Ready-to-Eat Canned Sardines & Corned Beef (4 tins)"></tr>
+      <tr data-record-id="9009" data-incident-title="Fire in front CHED" data-submitted-at="2026-12-09T14:10:00+08:00" data-college-code="CCIS" data-student-id="241-01833" data-full-name="Fernandez, Nicole Angela C." data-program="BS Computer Science" data-address="Purok 3, Brgy. Ampayon, Butuan City" data-boarding-house="Villa Verde Dormitory" data-contact="0936-812-5509" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="None" data-relief-item="" data-relief-detail="No relief requested"></tr>
+
+      <!-- Date Cluster 3: Nov 26, 2026 (3 submissions) -->
+      <tr data-record-id="9010" data-incident-title="CSU Incident" data-submitted-at="2026-11-26T16:40:00+08:00" data-college-code="CEGS" data-student-id="221-00894" data-full-name="Navarro, John Carlo M." data-program="BS Geodetic Engineering" data-address="Brgy. Antongalon, Butuan City" data-boarding-house="CSU Campus Dorm" data-contact="0917-908-4123" data-impact="Injured" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="First Aid &amp; Trauma Dressing Kit" data-relief-detail="First Aid & Trauma Dressing Kit (1 kit), Paracetamol & ORS Pack (1 box)"></tr>
+      <tr data-record-id="9011" data-incident-title="CSU Incident" data-submitted-at="2026-11-26T15:50:00+08:00" data-college-code="CMNS" data-student-id="211-01462" data-full-name="Sarmiento, Bea Clarisse V." data-program="BS Chemistry" data-address="Brgy. Baan Km. 3, Butuan City" data-boarding-house="" data-contact="0918-734-9821" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Bottled Drinking Water (500ml x 24)" data-relief-detail="Bottled Drinking Water (1 case)"></tr>
+      <tr data-record-id="9012" data-incident-title="CSU Incident" data-submitted-at="2026-11-26T14:25:00+08:00" data-college-code="CHASS" data-student-id="231-02109" data-full-name="Aquino, Rafael Luis E." data-program="BA Sociology" data-address="Brgy. Libertad, Butuan City" data-boarding-house="Palm Grove Boarding House" data-contact="0927-419-3308" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Folding Sleeping Mat &amp; Fleece Blanket Set" data-relief-detail="Folding Sleeping Mat & Fleece Blanket Set (1 set)"></tr>
+
+      <!-- Date Cluster 4: Jun 14, 2026 (3 submissions) -->
+      <tr data-record-id="9013" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T18:10:00+08:00" data-college-code="CAA" data-student-id="211-00765" data-full-name="Dela Cruz, Angelo Josef T." data-program="BS Agriculture" data-address="Purok 6, Brgy. Ampayon, Butuan City" data-boarding-house="" data-contact="0917-223-8874" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs), Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
+      <tr data-record-id="9014" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T16:45:00+08:00" data-college-code="CED" data-student-id="221-01930" data-full-name="Ocampo, Hannah Grace F." data-program="Bachelor of Secondary Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Riverside Boarding House" data-contact="0918-991-4432" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit), Folding Sleeping Mat & Fleece Blanket Set (1 set)"></tr>
+      <tr data-record-id="9015" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T15:20:00+08:00" data-college-code="CCIS" data-student-id="231-01488" data-full-name="Pascual, Bryan Kenneth R." data-program="BS Information Systems" data-address="Purok 7, Brgy. Ampayon, Butuan City" data-boarding-house="Creekside Student Pads" data-contact="0926-773-5591" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
+
+      <!-- Date Cluster 5: Nov 18, 2025 (3 submissions from last year) -->
+      <tr data-record-id="9016" data-incident-title="Ampayon Flood" data-submitted-at="2025-11-18T17:05:00+08:00" data-college-code="CAA" data-student-id="201-01322" data-full-name="Lim, Ferdinand Jose M." data-program="BS Agribusiness" data-address="Purok 8, Brgy. Ampayon, Butuan City" data-boarding-house="" data-contact="0917-554-1920" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight" data-relief-detail="Heavy-Duty Tarpaulin Sheet & Solar Flashlight (1 set), Family Food Pack (1 pack)"></tr>
+      <tr data-record-id="9017" data-incident-title="Ampayon Flood" data-submitted-at="2025-11-18T15:30:00+08:00" data-college-code="CED" data-student-id="211-01744" data-full-name="Morales, Bianca Sophia N." data-program="Bachelor of Physical Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Ampayon East Dorm" data-contact="0919-802-6415" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Instant Fortified Porridge / Champorado Mix" data-relief-detail="Instant Fortified Porridge / Champorado Mix (4 pouches)"></tr>
+      <tr data-record-id="9018" data-incident-title="CSU Incident" data-submitted-at="2025-11-18T14:10:00+08:00" data-college-code="COFES" data-student-id="221-00619" data-full-name="Salazar, Dominic Rey H." data-program="BS Forestry" data-address="Purok 7, Brgy. Ampayon, Butuan City" data-boarding-house="Maple Student House" data-contact="0936-447-8893" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Paracetamol &amp; Oral Rehydration Salts (ORS) Pack" data-relief-detail="Paracetamol & Oral Rehydration Salts (ORS) Pack (1 box)"></tr>
+    </tbody>
+  </table>
+
+
+  <!-- ===================================================================== -->
   <!-- MODALS (SHARED ACROSS PORTALS)                                        -->
   <!-- ===================================================================== -->
 
@@ -1373,7 +1451,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=16"></script>
+  <script src="/static/js/app.js?v=21"></script>
 </body>
 </html>
-

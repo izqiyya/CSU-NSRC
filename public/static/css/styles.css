@@ -1,11 +1,9 @@
 /* ==========================================================
-   CSU NSRC Tracking System: stylesheet v2
-   Replaces both the original and styles.css (v1).
+   CSU NSRC Tracking System: stylesheet v4
    All original class names are preserved.
-   Optional helpers you can add to your HTML:
-     .nowrap    keep a cell on one line (e.g. student IDs)
-     .num       tabular figures for IDs, contacts, counts
-   Optional font: Public Sans via Google Fonts <link>.
+   Includes:
+   - Single-row 7-column CSU College summary grid
+   - Date-only PHT calendar filter with gray disabled dates
    ========================================================== */
 
 :root {
@@ -281,32 +279,235 @@ h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.01em; }
 }
 .kpi-sub { display: block; font-size: 0.8rem; color: var(--muted); }
 
-/* College tiles: equal height, counts aligned along the bottom */
+/* College tiles: all 7 CSU colleges fit cleanly in ONE single horizontal row */
 .college-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.55rem;
 }
 .college-box {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 0.9rem;
+  padding: 0.7rem 0.62rem;
   background: var(--surface-alt);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 .college-box:hover { border-color: var(--csu-green); background: #fff; box-shadow: var(--shadow-md); }
-.college-box strong { display: block; color: var(--csu-green); font-size: 1rem; }
-.college-box small { display: block; flex: 1; font-size: 0.8rem; color: var(--muted); min-height: 2.6em; }
+.college-box strong { display: block; color: var(--csu-green); font-size: 0.92rem; }
+.college-box small {
+  display: block;
+  flex: 1;
+  font-size: 0.71rem;
+  line-height: 1.28;
+  color: var(--muted);
+  margin-top: 0.15rem;
+  min-height: 2.7em;
+}
 .college-box .count {
-  font-size: 1.6rem;
+  font-size: 1.4rem;
   font-weight: 800;
   line-height: 1.1;
-  margin-top: 0.5rem;
+  margin-top: 0.42rem;
   font-variant-numeric: tabular-nums;
 }
+.college-box .text-sm {
+  font-size: 0.71rem;
+  margin-top: 0.2rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1120px) {
+  .college-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .college-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- Date-Only Table-Header Filtering & PHT Calendar Picker ---------- */
+.flt-actions { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
+.flt-scroll { max-height: 500px; overflow-y: auto; overflow-x: auto; }
+.flt-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: var(--surface-alt);
+  padding: 0.55rem 0.65rem;
+  vertical-align: middle;
+  border-bottom: 2px solid var(--border-strong);
+}
+.th-plain {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.th-flt-wrap {
+  position: relative;
+  min-width: 165px;
+}
+.th-flt-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.th-flt-btn > span:first-child {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.th-flt-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.32rem 0.48rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--text);
+}
+.th-flt-btn:hover .th-flt-tag {
+  border-color: var(--csu-green);
+  background: #f0fdf4;
+}
+.th-flt-btn.has-date .th-flt-tag {
+  border-color: var(--csu-green);
+  background: var(--csu-green-soft);
+  color: var(--csu-green-dark);
+}
+
+.cal-pop {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 60;
+  width: 288px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 0.8rem;
+  font-weight: 400;
+}
+.cal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.55rem;
+}
+.cal-head strong { font-size: 0.88rem; color: var(--csu-green-dark); }
+.cal-nav { display: flex; gap: 0.25rem; }
+.cal-nav button {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 0.15rem 0.5rem;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.cal-nav button:hover { background: var(--csu-green-soft); border-color: var(--csu-green); }
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  text-align: center;
+}
+.cal-dow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+  padding-bottom: 3px;
+}
+.cal-day {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 5px 0;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.cal-day.muted { opacity: 0.4; }
+/* Dates WITH submitted records: green & clickable */
+.cal-day.has-data {
+  background: var(--csu-green-soft);
+  color: var(--csu-green-dark);
+  border-color: #86efac;
+  cursor: pointer;
+}
+.cal-day.has-data:hover {
+  background: var(--csu-green);
+  color: #fff;
+}
+.cal-day.has-data.selected {
+  background: var(--csu-green);
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--csu-gold);
+}
+/* Dates WITHOUT submitted records: colored gray, disabled & unclickable */
+.cal-day.no-data,
+.cal-day:disabled {
+  background: #e5e7eb;
+  color: #9ca3af;
+  border-color: #d1d5db;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.cal-legend {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.cal-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.cal-dot-green { background: #16a34a; }
+.cal-dot-gray { background: #d1d5db; }
+.cal-clear-btn {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cal-clear-btn:hover { background: var(--csu-green-soft); border-color: var(--csu-green); }
 
 /* College portal two-column layout */
 .college-workspace-grid {
@@ -336,7 +537,6 @@ h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.01em; }
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-/* Give wide record tables room so IDs and names stop wrapping mid-word */
 .table-responsive table { min-width: 960px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 th, td {
