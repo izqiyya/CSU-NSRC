@@ -696,3 +696,12 @@ th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { colo
 .exp-mini-day.exp-target { background: #dc2626; color: #fff; font-weight: 700; }
 .exp-mini-day.exp-target.soon { background: #d97706; color: #fff; }
 .exp-pop-foot { margin-top: 0.55rem; padding-top: 0.45rem; border-top: 1px solid var(--border); font-size: 0.76rem; }
+
+.exp-readonly {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  padding: 0.25rem 0.55rem; border-radius: var(--radius-sm);
+  background: var(--surface-alt); border: 1px solid var(--border);
+  font-size: 0.82rem; font-weight: 600; color: var(--text);
+}
+.exp-readonly.is-expired { border-color: #dc2626; background: #fef2f2; color: #991b1b; }
+.exp-readonly.is-expiring { border-color: #d97706; background: #fffbeb; color: #92400e; }

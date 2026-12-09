@@ -1070,6 +1070,7 @@ def add_inventory_item():
 
 @app.route("/api/inventory/<int:item_id>/expiration", methods=["PATCH"])
 @login_required
+@admin_required
 def update_item_expiration(item_id):
     data = request.json or {}
     exp_date = (data.get("expiration_date") or "").strip() or None

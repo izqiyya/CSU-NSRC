@@ -11,6 +11,28 @@ let dashboardData = {
   partners: [],
   transactions: []
 };
+
+function getHtmlSeedInventory() {
+  const rows = document.querySelectorAll("#inventoryTableBody tr[data-default-item]");
+  return Array.from(rows).map((tr) => {
+    const qty = Number(tr.dataset.qty || 0);
+    return {
+      item_id: Number(tr.dataset.itemId),
+      item_name: tr.dataset.itemName,
+      category: tr.dataset.category,
+      unit: tr.dataset.unit,
+      reorder_threshold: Number(tr.dataset.threshold || 10),
+      quantity_on_hand: qty,
+      expiration_date: tr.dataset.exp || null,
+      total_received: qty,
+      total_released: 0,
+      last_received_at: null,
+      last_released_at: null,
+      _isHtmlSeed: true
+    };
+  });
+}
+const htmlSeedInventory = getHtmlSeedInventory();
 let pollTimer = null;
 
 
@@ -200,6 +222,9 @@ async function refreshDashboard() {
   const res = await fetch(`/api/dashboard/${activeIncidentId || 0}`);
   if (!res.ok) return;
   dashboardData = await res.json();
+  if (!dashboardData.inventory || dashboardData.inventory.length === 0) {
+    dashboardData.inventory = htmlSeedInventory;
+  }
 
 
   if (currentUser.role === "CSU_NSRC_ADMIN") {
@@ -472,26 +497,8 @@ function renderDonationRecordsView() {
 
 
 function renderReliefGoodsView() {
-  const invBody = document.getElementById("inventoryTableBody");
-  if (dashboardData.inventory.length === 0) {
-    invBody.innerHTML = `<tr><td colspan="5" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
-  } else {
-    invBody.innerHTML = dashboardData.inventory
-      .map((item) => {
-        const low = item.quantity_on_hand <= item.reorder_threshold;
-        return `
-        <tr>
-          <td><strong>${item.item_name}</strong></td>
-          <td>${item.category}</td>
-          <td>${item.unit}</td>
-          <td>${item.reorder_threshold} ${item.unit}</td>
-          <td>
-            <strong>${item.quantity_on_hand}</strong> ${item.unit}
-            ${low ? `<span class="badge badge-low">Low Stock</span>` : ""}
-          </td>
-        </tr>`;
-      })
-      .join("");
+  if (window.renderAdminReliefInventory) {
+    window.renderAdminReliefInventory();
   }
 
 
@@ -1629,18 +1636,18 @@ function exportAftermathReport(incidentId) {
 })();
 
 
-// --- College portal: relief goods inventory (stock + dropdown expiration calendar + warnings) ---
-(function setupCollegeInventory() {
+// --- Inventory expiration calendar (Admin-controlled) & College read-only view ---
+(function setupInventoryAndExpiration() {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const WARN_DAYS = 14; // Alert threshold: 14 days before expiration
+  const WARN_DAYS = 14;
 
   const COLS = {
     stock: [
       { key: "item_name", label: "Relief Item", type: "text" },
       { key: "category", label: "Category", type: "text" },
       { key: "quantity_on_hand", label: "Stock on Hand", type: "num" },
-      { key: "expiration_date", label: "Expiration Calendar", type: "date" },
+      { key: "expiration_date", label: "Expiration Date", type: "date" },
       { key: "total_received", label: "Total Received", type: "num" },
       { key: "total_released", label: "Total Released", type: "num" },
       { key: "last_received_at", label: "Last Received", type: "date" },
@@ -1663,8 +1670,8 @@ function exportAftermathReport(incidentId) {
   const fmtDate = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
   const toYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-  function getExpiryStatus(expStr) {
-    if (!expStr) return { state: "none", days: null, label: "Set Date" };
+  function getExpiryStatus(expStr, emptyLabel = "Set Date") {
+    if (!expStr) return { state: "none", days: null, label: emptyLabel };
     const [y, m, d] = expStr.split("-").map(Number);
     const exp = new Date(y, m - 1, d);
     const today = new Date();
@@ -1677,10 +1684,10 @@ function exportAftermathReport(incidentId) {
     return { state: "ok", days: diffDays, label: shortDate };
   }
 
-  function renderExpiryAlerts() {
-    const alertBox = $("invExpiryAlert");
+  function renderExpiryAlertBox(boxId, active) {
+    const alertBox = $(boxId);
     if (!alertBox) return;
-    if (tab !== "stock") {
+    if (!active) {
       alertBox.classList.add("hidden");
       return;
     }
@@ -1694,7 +1701,6 @@ function exportAftermathReport(incidentId) {
         alerts.push(`<strong>EXPIRING SOON:</strong> ${esc(item.item_name)} expires ${when}.`);
       }
     });
-
     if (alerts.length === 0) {
       alertBox.classList.add("hidden");
     } else {
@@ -1703,7 +1709,7 @@ function exportAftermathReport(incidentId) {
     }
   }
 
-  function buildMiniCalendarHtml(item) {
+  function buildAdminMiniCalendarHtml(item) {
     const y = calViewDate.getFullYear();
     const mo = calViewDate.getMonth();
     const firstDay = new Date(y, mo, 1).getDay();
@@ -1730,7 +1736,7 @@ function exportAftermathReport(incidentId) {
     }
 
     let statusNote = "Click any date to set expiration.";
-    if (st.state === "expired") statusNote = `<span class="text-amber" style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>`;
+    if (st.state === "expired") statusNote = `<span style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>`;
     else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires in ${st.days} day(s)</span>`;
     else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)`;
 
@@ -1748,6 +1754,115 @@ function exportAftermathReport(incidentId) {
       </div>`;
   }
 
+  // --- Central Admin: Relief Goods Inventory Stock (Admin sets Expiration Date) ---
+  function renderAdminReliefInventory() {
+    renderExpiryAlertBox("adminInvExpiryAlert", true);
+    const invBody = $("inventoryTableBody");
+    if (!invBody) return;
+
+    if (dashboardData.inventory.length === 0) {
+      invBody.innerHTML = `<tr><td colspan="6" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
+      return;
+    }
+
+    invBody.innerHTML = dashboardData.inventory.map((item) => {
+      const low = item.quantity_on_hand <= item.reorder_threshold;
+      const exp = getExpiryStatus(item.expiration_date, "Set Expiration");
+      const isOpen = openCalItemId === item.item_id;
+      const trigClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
+      const warnBadge = exp.state === "expired"
+        ? `<span class="badge badge-expired">Expired</span>`
+        : exp.state === "expiring"
+          ? `<span class="badge badge-expiring">Expires in ${exp.days}d</span>`
+          : "";
+
+      return `
+        <tr>
+          <td><strong>${esc(item.item_name)}</strong></td>
+          <td>${esc(item.category)}</td>
+          <td>${esc(item.unit)}</td>
+          <td>${item.reorder_threshold} ${esc(item.unit)}</td>
+          <td>
+            <strong>${item.quantity_on_hand}</strong> ${esc(item.unit)}
+            ${low ? `<span class="badge badge-low">Low Stock</span>` : ""}
+          </td>
+          <td>
+            <div class="exp-dropdown-wrap">
+              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${item.item_id}" title="Set expiration date (Central Admin)">
+                &#128197; ${esc(exp.label)} &#9662;
+              </button>
+              ${warnBadge}
+              ${isOpen ? buildAdminMiniCalendarHtml(item) : ""}
+            </div>
+          </td>
+        </tr>`;
+    }).join("");
+  }
+
+  $("inventoryTableBody").addEventListener("click", async (e) => {
+    const toggleBtn = e.target.closest("[data-exp-toggle]");
+    if (toggleBtn) {
+      e.stopPropagation();
+      const id = Number(toggleBtn.dataset.expToggle);
+      if (openCalItemId === id) {
+        openCalItemId = null;
+      } else {
+        openCalItemId = id;
+        const item = dashboardData.inventory.find((i) => i.item_id === id);
+        if (item && item.expiration_date) {
+          const [y, m] = item.expiration_date.split("-").map(Number);
+          calViewDate = new Date(y, m - 1, 1);
+        } else {
+          calViewDate = new Date();
+          calViewDate.setDate(1);
+        }
+      }
+      renderAdminReliefInventory();
+      return;
+    }
+
+    const navBtn = e.target.closest("[data-exp-nav]");
+    if (navBtn) {
+      e.stopPropagation();
+      calViewDate = new Date(calViewDate.getFullYear(), calViewDate.getMonth() + Number(navBtn.dataset.expNav), 1);
+      renderAdminReliefInventory();
+      return;
+    }
+
+    const pickBtn = e.target.closest("[data-pick-exp]");
+    if (pickBtn) {
+      e.stopPropagation();
+      const itemId = Number(pickBtn.dataset.itemId);
+      const pickedDate = pickBtn.dataset.pickExp;
+      const targetItem = dashboardData.inventory.find((i) => i.item_id === itemId);
+
+      if (targetItem && targetItem._isHtmlSeed) {
+        targetItem.expiration_date = pickedDate;
+        openCalItemId = null;
+        renderAdminReliefInventory();
+        return;
+      }
+
+      const res = await fetch(`/api/inventory/${itemId}/expiration`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expiration_date: pickedDate })
+      });
+      if (res.ok) {
+        openCalItemId = null;
+        await refreshDashboard();
+      }
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (openCalItemId !== null && !e.target.closest(".exp-dropdown-wrap")) {
+      openCalItemId = null;
+      renderAdminReliefInventory();
+    }
+  });
+
+  // --- College Focal Portal: Read-Only View of Inventory & Admin-Set Expiration Dates ---
   function compare(type, a, b, dir) {
     const empty = (v) => v === null || v === undefined || v === "";
     if (empty(a) && empty(b)) return 0;
@@ -1776,8 +1891,8 @@ function exportAftermathReport(incidentId) {
         `${t.item_name} ${t.party} ${t.recorded_by_name} ${t.move}`.toLowerCase().includes(q));
   }
 
-  function renderInventory() {
-    renderExpiryAlerts();
+  function renderCollegeInventory() {
+    renderExpiryAlertBox("invExpiryAlert", tab === "stock");
     const cols = COLS[tab], st = sortState[tab];
     const colDef = cols.find((c) => c.key === st.key);
     const rows = rowsForTab().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
@@ -1793,7 +1908,7 @@ function exportAftermathReport(incidentId) {
     $("invCount").textContent = `Showing ${rows.length} of ${total}`;
     $("invTypeFilter").classList.toggle("hidden", tab !== "log");
     $("invNote").textContent = tab === "stock"
-      ? "Stock on hand with expiration dropdown calendar and dates received/released. Click a column heading to sort."
+      ? "Stock on hand with expiration dates (set by CSU NSRC Central Admin) and dates received/released."
       : "Every receipt and release recorded under the selected event. Click a column heading to sort.";
 
     if (rows.length === 0) {
@@ -1804,9 +1919,8 @@ function exportAftermathReport(incidentId) {
     $("invBody").innerHTML = rows.map((r) => {
       if (tab === "stock") {
         const low = r.quantity_on_hand <= r.reorder_threshold;
-        const exp = getExpiryStatus(r.expiration_date);
-        const isOpen = openCalItemId === r.item_id;
-        const trigClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
+        const exp = getExpiryStatus(r.expiration_date, "Not Set");
+        const pillClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
         const warnBadge = exp.state === "expired"
           ? `<span class="badge badge-expired">Expired</span>`
           : exp.state === "expiring"
@@ -1818,13 +1932,8 @@ function exportAftermathReport(incidentId) {
           <td>${esc(r.category)}</td>
           <td><strong>${r.quantity_on_hand}</strong> ${esc(r.unit)} ${low ? '<span class="badge badge-low">Low Stock</span>' : ""}</td>
           <td>
-            <div class="exp-dropdown-wrap">
-              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${r.item_id}">
-                &#128197; ${esc(exp.label)} &#9662;
-              </button>
-              ${warnBadge}
-              ${isOpen ? buildMiniCalendarHtml(r) : ""}
-            </div>
+            <span class="exp-readonly ${pillClass}">${esc(exp.label)}</span>
+            ${warnBadge}
           </td>
           <td>${r.total_received ?? 0} ${esc(r.unit)}</td>
           <td>${r.total_released ?? 0} ${esc(r.unit)}</td>
@@ -1844,83 +1953,29 @@ function exportAftermathReport(incidentId) {
     }).join("");
   }
 
-  $("invBody").addEventListener("click", async (e) => {
-    const toggleBtn = e.target.closest("[data-exp-toggle]");
-    if (toggleBtn) {
-      e.stopPropagation();
-      const id = Number(toggleBtn.dataset.expToggle);
-      if (openCalItemId === id) {
-        openCalItemId = null;
-      } else {
-        openCalItemId = id;
-        const item = dashboardData.inventory.find((i) => i.item_id === id);
-        if (item && item.expiration_date) {
-          const [y, m] = item.expiration_date.split("-").map(Number);
-          calViewDate = new Date(y, m - 1, 1);
-        } else {
-          calViewDate = new Date();
-          calViewDate.setDate(1);
-        }
-      }
-      renderInventory();
-      return;
-    }
-
-    const navBtn = e.target.closest("[data-exp-nav]");
-    if (navBtn) {
-      e.stopPropagation();
-      calViewDate = new Date(calViewDate.getFullYear(), calViewDate.getMonth() + Number(navBtn.dataset.expNav), 1);
-      renderInventory();
-      return;
-    }
-
-    const pickBtn = e.target.closest("[data-pick-exp]");
-    if (pickBtn) {
-      e.stopPropagation();
-      const itemId = Number(pickBtn.dataset.itemId);
-      const pickedDate = pickBtn.dataset.pickExp;
-      const res = await fetch(`/api/inventory/${itemId}/expiration`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expiration_date: pickedDate })
-      });
-      if (res.ok) {
-        openCalItemId = null;
-        await refreshDashboard();
-      }
-    }
-  });
-
-  document.addEventListener("click", (e) => {
-    if (openCalItemId !== null && !e.target.closest(".exp-dropdown-wrap")) {
-      openCalItemId = null;
-      renderInventory();
-    }
-  });
-
   $("invHead").addEventListener("click", (e) => {
     const btn = e.target.closest(".sort-btn");
     if (!btn) return;
     const st = sortState[tab], key = btn.dataset.key;
     if (st.key === key) st.dir = st.dir === "asc" ? "desc" : "asc";
     else { st.key = key; st.dir = COLS[tab].find((c) => c.key === key).type === "text" ? "asc" : "desc"; }
-    renderInventory();
+    renderCollegeInventory();
   });
 
   document.querySelectorAll("[data-invtab]").forEach((b) => b.addEventListener("click", () => {
     tab = b.dataset.invtab;
-    openCalItemId = null;
     document.querySelectorAll("[data-invtab]").forEach((x) => {
       x.classList.toggle("active", x === b);
       x.setAttribute("aria-selected", x === b ? "true" : "false");
     });
-    renderInventory();
+    renderCollegeInventory();
   }));
 
-  $("invSearch").addEventListener("input", renderInventory);
-  $("invTypeFilter").addEventListener("change", renderInventory);
+  $("invSearch").addEventListener("input", renderCollegeInventory);
+  $("invTypeFilter").addEventListener("change", renderCollegeInventory);
 
-  window.renderCollegeInventory = renderInventory;
+  window.renderAdminReliefInventory = renderAdminReliefInventory;
+  window.renderCollegeInventory = renderCollegeInventory;
 })();
 
 

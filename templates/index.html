@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=12" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=13" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -435,14 +435,15 @@
             <div class="card-header">
               <div>
                 <h2>Relief Goods Inventory Stock</h2>
-                <p class="text-muted text-sm">Current warehouse inventory balance and low-stock monitoring.</p>
+                <p class="text-muted text-sm">Current warehouse inventory balance, low-stock monitoring, and expiration date control (Central Admin only).</p>
               </div>
               <div class="header-actions">
                 <button class="btn btn-outline" onclick="openModal('modalItem')">+ Add Relief Item</button>
                 <button class="btn btn-gold" onclick="openTxModal('OUT')">- Release Relief Goods (OUT)</button>
               </div>
             </div>
-            <div class="table-responsive">
+            <div id="adminInvExpiryAlert" class="error-box hidden" style="margin-bottom: 0.75rem;"></div>
+            <div class="table-responsive" style="overflow: visible;">
               <table>
                 <thead>
                   <tr>
@@ -451,9 +452,91 @@
                     <th>Unit</th>
                     <th>Alert Threshold</th>
                     <th>Stock On Hand</th>
+                    <th>Expiration Date (Admin Set)</th>
                   </tr>
                 </thead>
-                <tbody id="inventoryTableBody"></tbody>
+                <tbody id="inventoryTableBody">
+                  <tr data-default-item="1" data-item-id="101" data-item-name="Family Food Pack (Rice, Canned Goods, Noodles)" data-category="Food &amp; Water" data-unit="packs" data-threshold="30" data-qty="150" data-exp="2026-12-20">
+                    <td><strong>Family Food Pack (Rice, Canned Goods, Noodles)</strong></td>
+                    <td>Food &amp; Water</td>
+                    <td>packs</td>
+                    <td>30 packs</td>
+                    <td><strong>150</strong> packs</td>
+                    <td>Dec 20, 2026</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="102" data-item-name="Bottled Drinking Water (500ml x 24)" data-category="Food &amp; Water" data-unit="cases" data-threshold="25" data-qty="120" data-exp="2027-06-15">
+                    <td><strong>Bottled Drinking Water (500ml x 24)</strong></td>
+                    <td>Food &amp; Water</td>
+                    <td>cases</td>
+                    <td>25 cases</td>
+                    <td><strong>120</strong> cases</td>
+                    <td>Jun 15, 2027</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="103" data-item-name="Ready-to-Eat Canned Sardines &amp; Corned Beef" data-category="Food &amp; Water" data-unit="tins" data-threshold="50" data-qty="240" data-exp="2026-12-16">
+                    <td><strong>Ready-to-Eat Canned Sardines &amp; Corned Beef</strong></td>
+                    <td>Food &amp; Water</td>
+                    <td>tins</td>
+                    <td>50 tins</td>
+                    <td><strong>240</strong> tins</td>
+                    <td>Dec 16, 2026</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="104" data-item-name="Instant Fortified Porridge / Champorado Mix" data-category="Food &amp; Water" data-unit="pouches" data-threshold="40" data-qty="95" data-exp="2026-12-05">
+                    <td><strong>Instant Fortified Porridge / Champorado Mix</strong></td>
+                    <td>Food &amp; Water</td>
+                    <td>pouches</td>
+                    <td>40 pouches</td>
+                    <td><strong>95</strong> pouches</td>
+                    <td>Dec 5, 2026</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="105" data-item-name="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-category="Hygiene &amp; Sleeping" data-unit="kits" data-threshold="20" data-qty="85" data-exp="2027-08-30">
+                    <td><strong>Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)</strong></td>
+                    <td>Hygiene &amp; Sleeping</td>
+                    <td>kits</td>
+                    <td>20 kits</td>
+                    <td><strong>85</strong> kits</td>
+                    <td>Aug 30, 2027</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="106" data-item-name="Folding Sleeping Mat &amp; Fleece Blanket Set" data-category="Hygiene &amp; Sleeping" data-unit="sets" data-threshold="15" data-qty="60" data-exp="">
+                    <td><strong>Folding Sleeping Mat &amp; Fleece Blanket Set</strong></td>
+                    <td>Hygiene &amp; Sleeping</td>
+                    <td>sets</td>
+                    <td>15 sets</td>
+                    <td><strong>60</strong> sets</td>
+                    <td>Not Set</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="107" data-item-name="First Aid &amp; Trauma Dressing Kit" data-category="Medical" data-unit="kits" data-threshold="15" data-qty="40" data-exp="2027-03-10">
+                    <td><strong>First Aid &amp; Trauma Dressing Kit</strong></td>
+                    <td>Medical</td>
+                    <td>kits</td>
+                    <td>15 kits</td>
+                    <td><strong>40</strong> kits</td>
+                    <td>Mar 10, 2027</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="108" data-item-name="Paracetamol &amp; Oral Rehydration Salts (ORS) Pack" data-category="Medical" data-unit="boxes" data-threshold="20" data-qty="55" data-exp="2026-12-18">
+                    <td><strong>Paracetamol &amp; Oral Rehydration Salts (ORS) Pack</strong></td>
+                    <td>Medical</td>
+                    <td>boxes</td>
+                    <td>20 boxes</td>
+                    <td><strong>55</strong> boxes</td>
+                    <td>Dec 18, 2026</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="109" data-item-name="Emergency Raincoat &amp; Dry Clothes Pack" data-category="Clothing &amp; Shelter" data-unit="packs" data-threshold="20" data-qty="70" data-exp="">
+                    <td><strong>Emergency Raincoat &amp; Dry Clothes Pack</strong></td>
+                    <td>Clothing &amp; Shelter</td>
+                    <td>packs</td>
+                    <td>20 packs</td>
+                    <td><strong>70</strong> packs</td>
+                    <td>Not Set</td>
+                  </tr>
+                  <tr data-default-item="1" data-item-id="110" data-item-name="Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight" data-category="Clothing &amp; Shelter" data-unit="sets" data-threshold="10" data-qty="35" data-exp="">
+                    <td><strong>Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight</strong></td>
+                    <td>Clothing &amp; Shelter</td>
+                    <td>sets</td>
+                    <td>10 sets</td>
+                    <td><strong>35</strong> sets</td>
+                    <td>Not Set</td>
+                  </tr>
+                </tbody>
               </table>
             </div>
           </section>
@@ -692,8 +775,120 @@
         </div>
         <div class="table-responsive" style="overflow: visible;">
           <table>
-            <thead id="invHead"></thead>
-            <tbody id="invBody"></tbody>
+            <thead id="invHead">
+              <tr>
+                <th>Relief Item</th>
+                <th>Category</th>
+                <th>Stock on Hand</th>
+                <th>Expiration Date</th>
+                <th>Total Received</th>
+                <th>Total Released</th>
+                <th>Last Received</th>
+                <th>Last Released</th>
+              </tr>
+            </thead>
+            <tbody id="invBody">
+              <tr>
+                <td><strong>Family Food Pack (Rice, Canned Goods, Noodles)</strong></td>
+                <td>Food &amp; Water</td>
+                <td><strong>150</strong> packs</td>
+                <td>Dec 20, 2026 <span class="badge badge-expiring">Expires in 11d</span></td>
+                <td>150 packs</td>
+                <td>0 packs</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Bottled Drinking Water (500ml x 24)</strong></td>
+                <td>Food &amp; Water</td>
+                <td><strong>120</strong> cases</td>
+                <td>Jun 15, 2027</td>
+                <td>120 cases</td>
+                <td>0 cases</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Ready-to-Eat Canned Sardines &amp; Corned Beef</strong></td>
+                <td>Food &amp; Water</td>
+                <td><strong>240</strong> tins</td>
+                <td>Dec 16, 2026 <span class="badge badge-expiring">Expires in 7d</span></td>
+                <td>240 tins</td>
+                <td>0 tins</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Instant Fortified Porridge / Champorado Mix</strong></td>
+                <td>Food &amp; Water</td>
+                <td><strong>95</strong> pouches</td>
+                <td>Dec 5, 2026 <span class="badge badge-expired">Expired</span></td>
+                <td>95 pouches</td>
+                <td>0 pouches</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)</strong></td>
+                <td>Hygiene &amp; Sleeping</td>
+                <td><strong>85</strong> kits</td>
+                <td>Aug 30, 2027</td>
+                <td>85 kits</td>
+                <td>0 kits</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Folding Sleeping Mat &amp; Fleece Blanket Set</strong></td>
+                <td>Hygiene &amp; Sleeping</td>
+                <td><strong>60</strong> sets</td>
+                <td>&mdash;</td>
+                <td>60 sets</td>
+                <td>0 sets</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>First Aid &amp; Trauma Dressing Kit</strong></td>
+                <td>Medical</td>
+                <td><strong>40</strong> kits</td>
+                <td>Mar 10, 2027</td>
+                <td>40 kits</td>
+                <td>0 kits</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Paracetamol &amp; Oral Rehydration Salts (ORS) Pack</strong></td>
+                <td>Medical</td>
+                <td><strong>55</strong> boxes</td>
+                <td>Dec 18, 2026 <span class="badge badge-expiring">Expires in 9d</span></td>
+                <td>55 boxes</td>
+                <td>0 boxes</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Emergency Raincoat &amp; Dry Clothes Pack</strong></td>
+                <td>Clothing &amp; Shelter</td>
+                <td><strong>70</strong> packs</td>
+                <td>&mdash;</td>
+                <td>70 packs</td>
+                <td>0 packs</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+              <tr>
+                <td><strong>Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight</strong></td>
+                <td>Clothing &amp; Shelter</td>
+                <td><strong>35</strong> sets</td>
+                <td>&mdash;</td>
+                <td>35 sets</td>
+                <td>0 sets</td>
+                <td>&mdash;</td>
+                <td>&mdash;</td>
+              </tr>
+            </tbody>
           </table>
         </div>
       </section>
@@ -1072,7 +1267,7 @@
         <input type="number" name="reorder_threshold" min="1" placeholder="Enter Alert Threshold" required />
 
 
-        <label>Expiration Date (Optional)</label>
+        <label>Expiration Date (Set by Central Admin — Optional)</label>
         <input type="date" name="expiration_date" />
 
 
@@ -1163,7 +1358,7 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=13"></script>
+  <script src="/static/js/app.js?v=14"></script>
 </body>
 </html>
 
