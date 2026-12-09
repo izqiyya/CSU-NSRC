@@ -268,6 +268,7 @@ function renderAdminPortal() {
   renderDonationRecordsView();
   renderReliefGoodsView();
   renderIncidentsRecordsView();
+  if (window.refreshIncidentSummary) window.refreshIncidentSummary();
 }
 
 
@@ -570,6 +571,7 @@ function renderCollegePortal() {
 
   renderCollegePortalTable();
   if (window.renderCollegeInventory) window.renderCollegeInventory();
+  if (window.refreshIncidentSummary) window.refreshIncidentSummary();
 }
 
 
@@ -1685,6 +1687,17 @@ function exportAftermathReport(incidentId) {
   }
 
   function renderInventory() {
+    const wrap = $("invHead").closest(".table-responsive");
+    const filters = document.querySelector("#collegeInventoryCard .inv-filters");
+    const isCal = tab === "calendar";
+    wrap.classList.toggle("hidden", isCal);
+    filters.classList.toggle("hidden", isCal);
+    $("invCalendar").classList.toggle("hidden", !isCal);
+    if (isCal) {
+      $("invNote").textContent = "Days with relief goods received (in) or released (out). Select a day to see the details.";
+      renderCalendar();
+      return;
+    }
     const cols = COLS[tab], st = sortState[tab];
     const colDef = cols.find((c) => c.key === st.key);
     const rows = rowsForTab().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
@@ -1751,7 +1764,300 @@ function exportAftermathReport(incidentId) {
   $("invSearch").addEventListener("input", renderInventory);
   $("invTypeFilter").addEventListener("change", renderInventory);
 
+
+  // ---- calendar tab ----
+  let calMonth = new Date(); calMonth.setDate(1); calMonth.setHours(0, 0, 0, 0);
+  let calMoves = [], calSelected = null, calSig = "";
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  async function loadCalendar(force) {
+    const y = calMonth.getFullYear(), m = calMonth.getMonth() + 1;
+    try {
+      const res = await fetch(`/api/inventory/movements?year=${y}&month=${m}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const sig = `${y}-${m}-${JSON.stringify(data)}`;
+      if (!force && sig === calSig) return;     // nothing new: skip the redraw
+      calSig = sig; calMoves = data; drawCalendar();
+    } catch (_) {}
+  }
+  function renderCalendar() { drawCalendar(); loadCalendar(false); }
+
+  function drawCalendar() {
+    const buckets = {};
+    calMoves.forEach((t) => {
+      const k = dayKey(new Date(t.logged_at));
+      (buckets[k] ||= { IN: [], OUT: [] })[t.tx_type].push(t);
+    });
+    const y = calMonth.getFullYear(), mo = calMonth.getMonth();
+    const daysInMonth = new Date(y, mo + 1, 0).getDate(), offset = calMonth.getDay();
+    const rows = Math.ceil((offset + daysInMonth) / 7);
+    const todayKey = dayKey(new Date());
+    let monthIn = 0, monthOut = 0;
+    Object.entries(buckets).forEach(([k, b]) => { const d = k.split("-").map(Number); if (d[0] === y && d[1] === mo + 1) { monthIn += b.IN.length; monthOut += b.OUT.length; } });
+
+    let cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("");
+    for (let i = 0; i < rows * 7; i++) {
+      const d = new Date(y, mo, 1 - offset + i), k = dayKey(d), b = buckets[k] || { IN: [], OUT: [] };
+      const label = `${d.toLocaleDateString([], { dateStyle: "medium" })}: ${b.IN.length} received, ${b.OUT.length} released`;
+      cells += `<button type="button" class="cal-day${d.getMonth() !== mo ? " muted" : ""}${k === todayKey ? " today" : ""}${k === calSelected ? " sel" : ""}" data-cal-day="${k}" aria-label="${label}">` +
+        `<span class="cal-num">${d.getDate()}</span>` +
+        (b.IN.length ? `<span class="cal-pill cal-in">${b.IN.length} in</span>` : "") +
+        (b.OUT.length ? `<span class="cal-pill cal-out">${b.OUT.length} out</span>` : "") + "</button>";
+    }
+
+    let detail = '<p class="text-sm text-muted">Select a day to see what was received and released.</p>';
+    if (calSelected) {
+      const [sy, sm, sd] = calSelected.split("-").map(Number);
+      const title = new Date(sy, sm - 1, sd).toLocaleDateString([], { dateStyle: "full" });
+      const b = buckets[calSelected];
+      const list = b ? b.IN.concat(b.OUT).sort((p, q) => Date.parse(p.logged_at) - Date.parse(q.logged_at)) : [];
+      detail = `<h4>${esc(title)}</h4>` + (list.length
+        ? `<div class="table-responsive"><table><thead><tr><th>Time</th><th>Movement</th><th>Relief item</th><th>Quantity</th><th>Source / recipient</th><th>Event</th><th>Recorded by</th></tr></thead><tbody>` +
+          list.map((t) => {
+            const isIn = t.tx_type === "IN";
+            const party = isIn && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient;
+            return `<tr><td>${esc(new Date(t.logged_at).toLocaleTimeString([], { timeStyle: "short" }))}</td>` +
+              `<td><span class="badge ${isIn ? "badge-active" : "badge-Submitted"}">${isIn ? "Received" : "Released"}</span></td>` +
+              `<td><strong>${esc(t.item_name)}</strong></td><td>${isIn ? "+" : "-"}${t.quantity} ${esc(t.unit)}</td>` +
+              `<td>${esc(party)}</td><td>${esc(t.incident_title)}</td><td>${esc(t.recorded_by_name)}</td></tr>`;
+          }).join("") + "</tbody></table></div>"
+        : '<p class="text-sm text-muted">No relief goods were received or released on this day.</p>');
+    }
+
+    $("invCalendar").innerHTML =
+      `<div class="cal-head"><h3>${calMonth.toLocaleDateString([], { month: "long", year: "numeric" })}</h3>` +
+      `<div class="cal-nav"><button type="button" class="btn btn-ghost btn-sm" data-cal-nav="prev" aria-label="Previous month">&lsaquo; Prev</button>` +
+      `<button type="button" class="btn btn-outline btn-sm" data-cal-nav="today">Today</button>` +
+      `<button type="button" class="btn btn-ghost btn-sm" data-cal-nav="next" aria-label="Next month">Next &rsaquo;</button></div></div>` +
+      `<div class="cal-grid">${cells}</div>` +
+      `<div class="cal-legend"><span class="cal-pill cal-in">in</span> received <span class="cal-pill cal-out">out</span> released <span>This month: ${monthIn} received, ${monthOut} released (all events)</span></div>` +
+      `<div class="cal-detail">${detail}</div>`;
+  }
+
+  $("invCalendar").addEventListener("click", (e) => {
+    const nav = e.target.closest("[data-cal-nav]"), day = e.target.closest("[data-cal-day]");
+    if (nav) {
+      const t = nav.dataset.calNav;
+      if (t === "today") { calMonth = new Date(); calMonth.setDate(1); calMonth.setHours(0, 0, 0, 0); calSelected = dayKey(new Date()); }
+      else { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (t === "next" ? 1 : -1), 1); calSelected = null; }
+      calSig = ""; calMoves = []; drawCalendar(); loadCalendar(true);
+    } else if (day) {
+      calSelected = day.dataset.calDay; drawCalendar();
+    }
+  });
+
   window.renderCollegeInventory = renderInventory;
+})();
+
+
+// --- Summary report: preview, print / save as PDF, download CSV ---
+(function setupSummaryReport() {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const fmt = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
+  const num = (v) => Number(v || 0);
+  const slug = (s) => String(s || "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  let report = null;
+
+  function buildReport(inc, data) {
+    const admin = currentUser.role === "CSU_NSRC_ADMIN";
+    if (!inc) return null;
+    const S = data.students;
+    const count = (st) => S.filter((s) => s.current_status === st).length;
+    const released = data.transactions.filter((t) => t.tx_type === "OUT").reduce((a, t) => a + num(t.quantity), 0);
+    const received = data.transactions.filter((t) => t.tx_type === "IN").reduce((a, t) => a + num(t.quantity), 0);
+    const scope = admin ? "University-wide (all 7 colleges)" : `${currentUser.college_code} \u2014 ${currentUser.college_name}`;
+
+    const meta = [
+      ["Event", `${inc.title} (${inc.hazard_type})`],
+      ["Event date / period", inc.incident_date || "\u2014"],
+      ["Event status", inc.status],
+      ["Scope", scope],
+      ["Generated", new Date().toLocaleString([], { dateStyle: "long", timeStyle: "short" })],
+      ["Prepared by", `${currentUser.full_name} (${currentUser.username})`]
+    ];
+    const kpis = [
+      ["Students affected", S.length],
+      ["Submitted (pending)", count("Submitted")],
+      ["Received / verified", count("Received / Verified")],
+      ["Action in progress", count("Action in Progress")],
+      ["Assisted / sheltered", count("Assisted / Sheltered")],
+      ["Resolved", count("Resolved")],
+      ["In evacuation centers", S.filter((s) => s.assigned_center_id).length],
+      ["Relief requests (students)", S.filter((s) => s.impact_type === "Needs Relief").length],
+      ["Relief units released", released],
+      ["Relief units received", received]
+    ];
+
+    const sections = [];
+    if (admin) {
+      const st = data.college_stats;
+      const sum = (k) => st.reduce((a, c) => a + num(c[k]), 0);
+      sections.push({
+        title: "Summary by college",
+        headers: ["College", "Total affected", "Pending", "In progress", "Sheltered", "Resolved"],
+        rows: st.map((c) => [`${c.college_code} \u2014 ${c.college_name}`, num(c.total_affected), num(c.submitted), num(c.in_progress), num(c.sheltered), num(c.resolved)])
+          .concat([["All colleges", sum("total_affected"), sum("submitted"), sum("in_progress"), sum("sheltered"), sum("resolved")]]),
+        empty: "No college data."
+      });
+    }
+    const impacts = {};
+    S.forEach((s) => { impacts[s.impact_type] = (impacts[s.impact_type] || 0) + 1; });
+    sections.push({ title: "Students by impact type", headers: ["Impact / immediate need", "Students"], rows: Object.entries(impacts).sort((a, b) => b[1] - a[1]), empty: "No affected students recorded." });
+    sections.push({
+      title: "Affected students",
+      headers: (admin ? ["College"] : []).concat(["Student ID", "Full name", "Program", "Address", "Impact", "NSRC status", "Shelter"]),
+      rows: S.map((s) => (admin ? [s.college_code] : []).concat([s.student_id, s.full_name, s.program, s.address, s.impact_type, s.current_status, s.center_name || "\u2014"])),
+      empty: "No affected students recorded for this event."
+    });
+    sections.push({
+      title: "Evacuation centers",
+      headers: ["Center", "Location", "Occupancy", "Status"],
+      rows: data.evacuation_centers.map((c) => [c.name, c.location, `${c.current_occupancy} / ${c.max_capacity}`, c.status]),
+      empty: "No evacuation centers recorded."
+    });
+    sections.push({
+      title: "Relief goods inventory",
+      headers: ["Item", "Category", "Stock on hand", "Total received", "Total released", "Last received", "Last released"],
+      rows: data.inventory.map((i) => [i.item_name, i.category, `${i.quantity_on_hand} ${i.unit}`, `${num(i.total_received)} ${i.unit}`, `${num(i.total_released)} ${i.unit}`, fmt(i.last_received_at), fmt(i.last_released_at)]),
+      empty: "No relief items recorded."
+    });
+    sections.push({
+      title: "Relief goods received and released (this event)",
+      headers: ["Date", "Movement", "Item", "Quantity", "Source / recipient", "Recorded by"],
+      rows: data.transactions.map((t) => [
+        fmt(t.logged_at), t.tx_type === "IN" ? "Received" : "Released", t.item_name,
+        `${t.tx_type === "IN" ? "+" : "-"}${t.quantity} ${t.unit}`,
+        t.tx_type === "IN" && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient,
+        t.recorded_by_name]),
+      empty: "No relief goods received or released for this event."
+    });
+    return { meta, kpis, sections, scope, inc, preparedBy: currentUser.full_name };
+  }
+
+  function reportHtml(r) {
+    const table = (s) => `<h2>${esc(s.title)}</h2><table><thead><tr>${s.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>` +
+      (s.rows.length ? s.rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")
+        : `<tr><td colspan="${s.headers.length}" class="rpt-empty">${esc(s.empty)}</td></tr>`) + "</tbody></table>";
+    return `<div class="rpt-head"><h1>CSU NSRC Summary Report</h1><p class="rpt-sub">Caraga State University \u2014 Centralized Incident Intake, Action Monitoring &amp; External Donation Coordination</p></div>` +
+      `<table class="rpt-meta"><tbody>${r.meta.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table>` +
+      `<h2>Key figures</h2><div class="rpt-kpis">${r.kpis.map(([k, v]) => `<div class="rpt-kpi"><b>${esc(v)}</b>${esc(k)}</div>`).join("")}</div>` +
+      r.sections.map(table).join("") +
+      `<div class="rpt-sign"><div>Prepared by: ${esc(r.preparedBy)}</div><div>Noted by:</div></div>` +
+      `<p class="rpt-foot">Generated by the CSU NSRC Tracking System. Figures reflect the database at the time of generation.</p>`;
+  }
+
+  function reportCsv(r) {
+    const q = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = [["CSU NSRC Summary Report"], ...r.meta, [], ["Key figures"], ...r.kpis, []];
+    r.sections.forEach((s) => { rows.push([s.title], s.headers, ...(s.rows.length ? s.rows : [[s.empty]]), []); });
+    return "\ufeff" + rows.map((row) => row.map(q).join(",")).join("\r\n");
+  }
+
+  function showReport() {
+    const ok = !!report;
+    $("reportPrintBtn").classList.toggle("hidden", !ok);
+    $("reportCsvBtn").classList.toggle("hidden", !ok);
+    $("reportHint").classList.toggle("hidden", !ok);
+    $("reportPaper").innerHTML = ok ? reportHtml(report) : '<p class="rpt-empty">No event is selected yet. Record or choose an event first, then generate the report.</p>';
+    openModal("modalReport");
+  }
+  window.openReportModal = function () {
+    report = buildReport(allIncidents.find((i) => i.incident_id === activeIncidentId), dashboardData);
+    showReport();
+  };
+
+  function downloadCsv(r) {
+    const who = r.scope.startsWith("University") ? "University" : currentUser.college_code;
+    const name = `CSU_NSRC_Summary_${slug(who)}_${slug(r.inc.title)}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const url = URL.createObjectURL(new Blob([reportCsv(r)], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  $("reportCsvBtn").addEventListener("click", () => { if (report) downloadCsv(report); });
+
+  // report for any incident (used by the All Incidents Summary card)
+  window.openIncidentReport = async function (incidentId, mode, btn) {
+    const inc = allIncidents.find((i) => i.incident_id === incidentId);
+    if (!inc) return;
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Preparing..."; }
+    try {
+      const res = await fetch(`/api/dashboard/${incidentId}`);
+      if (!res.ok) throw new Error("fetch failed");
+      const r = buildReport(inc, await res.json());
+      if (mode === "csv") downloadCsv(r);
+      else { report = r; showReport(); }
+    } catch (_) {
+      alert("Could not prepare the report. Please try again.");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+  };
+
+  $("reportPrintBtn").addEventListener("click", () => {
+    if (!report) return;
+    const css = document.querySelector('link[rel="stylesheet"]').href;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>CSU NSRC Summary Report</title><link rel="stylesheet" href="${css}">` +
+      `<style>@page{size:A4;margin:14mm}html,body{background:#fff!important;margin:0!important;padding:0!important;display:block!important}</style></head>` +
+      `<body><div class="rpt">${reportHtml(report)}</div></body></html>`;
+    const frame = document.createElement("iframe");
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+    frame.onload = () => {
+      const w = frame.contentWindow;
+      w.onafterprint = () => frame.remove();
+      w.focus();
+      w.print();
+      setTimeout(() => frame.remove(), 120000);
+    };
+    document.body.appendChild(frame);
+    frame.srcdoc = doc;
+  });
+})();
+
+
+// --- All incidents summary card (view / print / download any incident's report) ---
+(function setupIncidentSummary() {
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+  function render() {
+    const list = allIncidents;
+    const active = list.filter((i) => i.status === "Active").length;
+    const students = list.reduce((a, i) => a + Number(i.student_count || 0), 0);
+    const html =
+      `<div class="kpi-grid" style="margin-bottom:1rem">` +
+      [["Total incidents", list.length], ["Active", active], ["Closed", list.length - active], ["Students affected (all incidents)", students]]
+        .map(([l, v]) => `<div class="kpi-card"><span class="kpi-label">${l}</span><strong class="kpi-value">${v}</strong></div>`).join("") + `</div>` +
+      `<div class="table-responsive"><table><thead><tr><th>Incident</th><th>Hazard type</th><th>Date / period</th><th>Affected students</th><th>Status</th><th>Report</th></tr></thead><tbody>` +
+      (list.length ? list.map((i) => `<tr>
+        <td><strong>${esc(i.title)}</strong>${i.incident_id === activeIncidentId ? ' <span class="badge badge-Received">Selected</span>' : ""}</td>
+        <td>${esc(i.hazard_type)}</td><td>${esc(i.incident_date || "\u2014")}</td><td><strong>${i.student_count}</strong></td>
+        <td><span class="badge ${i.status === "Active" ? "badge-active" : "badge-closed"}">${esc(i.status)}</span></td>
+        <td><div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" data-inc-action="view" data-inc-id="${i.incident_id}">View / print</button>
+          <button type="button" class="btn btn-gold btn-sm" data-inc-action="csv" data-inc-id="${i.incident_id}">Download CSV</button>
+        </div></td></tr>`).join("")
+        : `<tr><td colspan="6" class="text-muted">No incidents recorded yet.</td></tr>`) +
+      `</tbody></table></div>`;
+    document.querySelectorAll("[data-incident-summary]").forEach((el) => { el.innerHTML = html; });
+  }
+
+  window.refreshIncidentSummary = async function () {
+    try {
+      const res = await fetch("/api/incidents");
+      if (res.ok) allIncidents = await res.json();
+    } catch (_) {}
+    render();
+  };
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-inc-action]");
+    if (!btn) return;
+    window.openIncidentReport(Number(btn.dataset.incId), btn.dataset.incAction, btn);
+  });
 })();
 
 

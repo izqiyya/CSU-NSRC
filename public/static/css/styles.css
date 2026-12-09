@@ -631,3 +631,49 @@ th .sort-btn:hover { text-decoration: underline; }
 th .sort-btn:focus-visible { outline: 2px solid var(--csu-green); outline-offset: 2px; }
 .sort-ind { color: var(--muted); font-size: 0.75em; margin-left: 0.25rem; }
 th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { color: var(--csu-green); }
+
+
+/* ---------- Summary report (preview, print, PDF) ---------- */
+.report-toolbar { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.rpt-preview { max-height: 62vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; background: #fff; }
+.rpt { font-family: "Public Sans", Arial, sans-serif; color: #111; background: #fff; font-size: 12px; line-height: 1.4; }
+.rpt h1 { font-size: 20px; margin: 0; color: #14502d; }
+.rpt h2 { font-size: 14px; margin: 18px 0 6px; color: #14502d; border-bottom: 2px solid #f2c318; padding-bottom: 3px; page-break-after: avoid; }
+.rpt .rpt-head { border-bottom: 3px solid #14502d; padding-bottom: 8px; margin-bottom: 10px; }
+.rpt .rpt-sub { font-size: 11px; color: #444; margin: 2px 0 0; }
+.rpt table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.rpt th, .rpt td { border: 1px solid #9aa5a0; padding: 4px 6px; text-align: left; vertical-align: top; text-transform: none; letter-spacing: 0; }
+.rpt th { background: #e6efe9; color: #111; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rpt tr { page-break-inside: avoid; }
+.rpt thead { display: table-header-group; }
+.rpt .rpt-empty { color: #666; font-style: italic; }
+.rpt .rpt-meta td:first-child { width: 150px; font-weight: 700; background: #f3f6f4; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rpt .rpt-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.rpt .rpt-kpi { border: 1px solid #9aa5a0; padding: 6px 8px; }
+.rpt .rpt-kpi b { display: block; font-size: 18px; color: #14502d; }
+.rpt .rpt-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; page-break-inside: avoid; }
+.rpt .rpt-sign div { border-top: 1px solid #111; padding-top: 4px; font-size: 11px; }
+.rpt .rpt-foot { margin-top: 14px; font-size: 10px; color: #555; }
+@media (max-width: 700px) { .rpt .rpt-kpis { grid-template-columns: repeat(2, 1fr); } }
+
+
+/* ---------- Inventory calendar ---------- */
+.cal-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.cal-head h3 { margin: 0; font-size: 1.05rem; }
+.cal-nav { display: flex; gap: 0.4rem; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-dow { text-align: center; font-size: 0.75rem; font-weight: 700; color: var(--muted); padding: 0.3rem 0; }
+.cal-day { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 76px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.cal-day:hover { background: var(--csu-green-soft); }
+.cal-day:focus-visible { outline: 2px solid var(--csu-green); outline-offset: 1px; }
+.cal-day.muted { opacity: 0.45; }
+.cal-day.today { border-color: var(--csu-green); border-width: 2px; }
+.cal-day.sel { background: var(--csu-green-soft); box-shadow: inset 0 0 0 2px var(--csu-green); }
+.cal-num { font-size: 0.85rem; font-weight: 600; }
+.cal-pill { font-size: 0.72rem; font-weight: 600; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+.cal-in { background: #dcfce7; color: #166534; }
+.cal-out { background: #fef3c7; color: #92400e; }
+.cal-legend { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-top: 0.6rem; font-size: 0.8rem; color: var(--muted); }
+.cal-detail { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
+.cal-detail h4 { margin: 0 0 0.5rem; font-size: 0.95rem; }
+@media (max-width: 700px) { .cal-day { min-height: 56px; padding: 4px; } .cal-pill { font-size: 0.65rem; padding: 0 4px; } }

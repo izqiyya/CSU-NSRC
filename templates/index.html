@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=12" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -105,6 +105,7 @@
           <select id="adminIncidentSelect"></select>
           <span id="adminIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
+        <button type="button" class="btn btn-ghost" onclick="openReportModal()">Summary Report</button>
         <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
         <div class="account-menu">
           <button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu" onclick="toggleAccountMenu(event)"><span class="avatar-initial">?</span></button>
@@ -233,7 +234,17 @@
           </section>
 
 
-          <section class="card">
+          <section class="card incident-summary-card">
+          <div class="card-header">
+            <div>
+              <h2>All Incidents Summary</h2>
+              <p class="text-muted text-sm">Choose an incident to view, print, or download its summary report.</p>
+            </div>
+          </div>
+          <div data-incident-summary></div>
+        </section>
+
+        <section class="card">
             <div class="card-header">
               <div>
                 <h2>Consolidated Affected Student Reports (All Colleges)</h2>
@@ -523,6 +534,7 @@
           <select id="colIncidentSelect"></select>
           <span id="colIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
+        <button type="button" class="btn btn-ghost" onclick="openReportModal()">Summary Report</button>
         <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
         <div class="account-menu">
           <button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu" onclick="toggleAccountMenu(event)"><span class="avatar-initial">?</span></button>
@@ -666,6 +678,7 @@
           <div class="seg-tabs" role="tablist">
             <button type="button" class="seg-btn active" data-invtab="stock" role="tab">Stock by Item</button>
             <button type="button" class="seg-btn" data-invtab="log" role="tab">Received &amp; Released Log</button>
+            <button type="button" class="seg-btn" data-invtab="calendar" role="tab">Calendar</button>
           </div>
         </div>
         <div class="header-actions inv-filters">
@@ -683,11 +696,22 @@
             <tbody id="invBody"></tbody>
           </table>
         </div>
+        <div id="invCalendar" class="hidden"></div>
       </section>
       </div>
       </div>
     
       
+    
+      <section class="card incident-summary-card">
+          <div class="card-header">
+            <div>
+              <h2>All Incidents Summary</h2>
+              <p class="text-muted text-sm">Choose an incident to view, print, or download its summary report.</p>
+            </div>
+          </div>
+          <div data-incident-summary></div>
+        </section>
     </main>
   </div>
 
@@ -1058,6 +1082,22 @@
   </div>
 
 
+  <!-- MODAL: SUMMARY REPORT -->
+  <div id="modalReport" class="modal hidden">
+    <div class="modal-content modal-lg" style="max-width: 960px;">
+      <div class="modal-header">
+        <h3>Summary Report</h3>
+        <button class="close-btn" onclick="closeModal('modalReport')">&times;</button>
+      </div>
+      <div class="report-toolbar">
+        <button type="button" class="btn btn-primary" id="reportPrintBtn">Print / Save as PDF</button>
+        <button type="button" class="btn btn-outline" id="reportCsvBtn">Download CSV</button>
+        <span id="reportHint" class="text-sm text-muted">In the print window, choose &ldquo;Save as PDF&rdquo; as the destination to download a PDF.</span>
+      </div>
+      <div class="rpt-preview"><div id="reportPaper" class="rpt"></div></div>
+    </div>
+  </div>
+
   <!-- MODAL: PRIVATE MESSAGES -->
   <div id="modalMessages" class="modal hidden">
     <div class="modal-content modal-lg">
@@ -1120,7 +1160,7 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=11"></script>
+  <script src="/static/js/app.js?v=13"></script>
 </body>
 </html>
 
