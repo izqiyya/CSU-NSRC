@@ -1156,7 +1156,7 @@ function openModal(id) {
     const exp = document.getElementById("itemExpDate");
     if (!arrived) return;
     const today = phtToday();
-    arrived.min = today;                                            // earlier days are greyed out and cannot be chosen
+    arrived.min = today;
     if (resetValue || !arrived.value || arrived.value < today) arrived.value = today;
     if (exp) {
       exp.min = arrived.value;
@@ -1164,7 +1164,6 @@ function openModal(id) {
     }
   }
   window.prepareItemModal = () => sync(true);
-  // keeps the minimum correct if the form stays open past midnight
   setInterval(() => {
     const modal = document.getElementById("modalItem");
     if (modal && !modal.classList.contains("hidden")) sync(false);
@@ -1421,7 +1420,7 @@ document.getElementById("itemForm").addEventListener("submit", async (e) => {
     alert("Please enter the stock on hand (0 or more).");
     return;
   }
-  payload.incident_id = activeIncidentId;   // lets the server log the starting stock as a received entry
+  payload.incident_id = activeIncidentId;
   if (payload.date_arrived && payload.expiration_date && payload.expiration_date < payload.date_arrived) {
     alert("Expiration date cannot be earlier than the date arrived in the NSRC office.");
     return;
@@ -1505,7 +1504,6 @@ document.getElementById("txForm").addEventListener("submit", async (e) => {
   const selectedItemId = Number(payload.item_id);
   const selectedItem = dashboardData.inventory.find((i) => i.item_id === selectedItemId);
 
-  // Sync HTML-seeded item into the backend database first so its real item_id is found
   if (selectedItem && selectedItem._isHtmlSeed) {
     try {
       const createRes = await fetch("/api/inventory", {
@@ -1534,9 +1532,7 @@ document.getElementById("txForm").addEventListener("submit", async (e) => {
           }
         }
       }
-    } catch (_) {
-      // Fallback handled below if backend sync is unavailable
-    }
+    } catch (_) {}
   }
 
   const res = await fetch("/api/inventory/transactions", {
@@ -1546,7 +1542,6 @@ document.getElementById("txForm").addEventListener("submit", async (e) => {
   });
   const data = await res.json();
   if (!res.ok) {
-    // Client-side fallback for HTML-seeded items if backend cannot sync
     if (selectedItem && selectedItem._isHtmlSeed && data.error === "Inventory item not found.") {
       const qty = Number(payload.quantity || 0);
       if (qty <= 0) {
@@ -1996,8 +1991,6 @@ function exportAftermathReport(incidentId) {
     const alerts = [];
     dashboardData.inventory.forEach((item) => {
       const st = getExpiryStatus(item.expiration_date);
-      // Show pop-up warning ONLY from 7 days before expiration up to the day it expires (diffDays 0..7).
-      // Once expired (diffDays < 0), the pop-up warning is removed.
       if (st.state === "expiring") {
         const when = st.days === 0 ? "today" : `in ${st.days} day(s) (${st.label})`;
         alerts.push(`<strong>EXPIRING SOON:</strong> ${esc(item.item_name)} expires ${when}.`);
@@ -2061,7 +2054,6 @@ function exportAftermathReport(incidentId) {
       </div>`;
   }
 
-  // ---- sort relief items by when they were listed (newest first by default) ----
   const phtDay = (iso) => toPhtYmd(iso);
   const phtToday = () => phtDay(new Date().toISOString());
   function listedIso(item) { return item.listed_at || item.created_at || null; }
@@ -2071,7 +2063,7 @@ function exportAftermathReport(incidentId) {
       const parsed = parseUtcDate(iso).getTime();
       if (!Number.isNaN(parsed)) return parsed;
     }
-    const a = getArrivedYMD(item);                       // older items without a saved time: use the arrival date
+    const a = getArrivedYMD(item);
     return a ? Date.parse(a + "T00:00:00+08:00") : 0;
   }
   function listedCell(item, arrivedLabel) {
@@ -2396,352 +2388,303 @@ function exportAftermathReport(incidentId) {
     });
     renderCollegeInventory();
   }));
-
   $("invSearch").addEventListener("input", renderCollegeInventory);
   $("invTypeFilter").addEventListener("change", renderCollegeInventory);
-
-  window.renderAdminReliefInventory = renderAdminReliefInventory;
   window.renderCollegeInventory = renderCollegeInventory;
+  window.renderAdminReliefInventory = renderAdminReliefInventory;
 })();
 
 
-// --- Summary report: preview, print / save as PDF, download CSV ---
+// --- Incident Summary Report (view, print, Save as PDF, download CSV) ---
 (function setupSummaryReport() {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const fmt = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
-  const num = (v) => Number(v || 0);
-  const slug = (s) => String(s || "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  let report = null;
+  const fmt = (v) => (v ? formatPhtTimestamp(v) : "\u2014");
+  const isAdmin = () => currentUser && currentUser.role === "CSU_NSRC_ADMIN";
+  let lastReport = null;
 
-  function buildReport(inc, data) {
-    const admin = currentUser.role === "CSU_NSRC_ADMIN";
-    if (!inc) return null;
-    const S = data.students;
-    const count = (st) => S.filter((s) => s.current_status === st).length;
-    const released = data.transactions.filter((t) => t.tx_type === "OUT").reduce((a, t) => a + num(t.quantity), 0)
-      + S.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
-    const received = data.transactions.filter((t) => t.tx_type === "IN").reduce((a, t) => a + num(t.quantity), 0);
-    const scope = admin ? "University-wide (all 7 colleges)" : `${currentUser.college_code} \u2014 ${currentUser.college_name}`;
+  function buildReportHtml(d) {
+    const inc = d.incident;
+    const scope = isAdmin() ? "All 7 CSU Colleges" : `${currentUser.college_code} \u2014 ${currentUser.college_name}`;
+    const byStatus = (s) => d.students.filter((r) => r.current_status === s).length;
+    const totalIn = d.transactions.filter((t) => t.tx_type === "IN").reduce((a, b) => a + b.quantity, 0);
+    const totalOut = d.transactions.filter((t) => t.tx_type === "OUT").reduce((a, b) => a + b.quantity, 0);
 
-    const meta = [
-      ["Event", `${inc.title} (${inc.hazard_type})`],
-      ["Event date / period", inc.incident_date || "\u2014"],
-      ["Event status", inc.status],
-      ["Scope", scope],
-      ["Generated", new Date().toLocaleString([], { dateStyle: "long", timeStyle: "short" })],
-      ["Prepared by", `${currentUser.full_name} (${currentUser.username})`]
-    ];
     const kpis = [
-      ["Students affected", S.length],
-      ["Submitted (pending)", count("Submitted")],
-      ["Received / verified", count("Received / Verified")],
-      ["Action in progress", count("Action in Progress")],
-      ["Assisted / sheltered", count("Assisted / Sheltered")],
-      ["Resolved", count("Resolved")],
-      ["In evacuation centers", S.filter((s) => s.assigned_center_id || s.center_name).length],
-      ["Relief requests (students)", S.filter((s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None")).length],
-      ["Relief units released", released],
-      ["Relief units received", received]
+      ["Affected Students", d.students.length],
+      ["Action in Progress", byStatus("Received / Verified") + byStatus("Action in Progress")],
+      ["Assisted / Sheltered", byStatus("Assisted / Sheltered")],
+      ["Resolved", byStatus("Resolved")],
+      ["Relief Units Released", totalOut]
+    ].map(([l, v]) => `<div class="rpt-kpi"><b>${v}</b><span>${esc(l)}</span></div>`).join("");
+
+    const collegeSection = isAdmin() ? `<h2>Breakdown by College</h2><table>
+      <thead><tr><th>College</th><th>Affected</th><th>Submitted</th><th>In Progress</th><th>Sheltered</th><th>Resolved</th></tr></thead>
+      <tbody>${d.college_stats.map((c) => `<tr><td><strong>${esc(c.college_code)}</strong> \u2014 ${esc(c.college_name)}</td><td>${c.total_affected}</td><td>${c.submitted}</td><td>${c.in_progress}</td><td>${c.sheltered}</td><td>${c.resolved}</td></tr>`).join("")}</tbody>
+    </table>` : "";
+
+    const studentRows = d.students.length
+      ? d.students.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.college_code)}</td><td>${esc(s.student_id)}</td><td>${esc(s.full_name)}</td><td>${esc(s.program)}</td><td>${esc(s.address)}${s.boarding_house ? " (" + esc(s.boarding_house) + ")" : ""}</td><td>${esc(s.impact_type)}</td><td>${esc(s.current_status)}</td><td>${esc(s.center_name || "\u2014")}</td></tr>`).join("")
+      : `<tr><td colspan="9" class="rpt-empty">No affected student records for this incident.</td></tr>`;
+
+    const centerRows = d.evacuation_centers.length
+      ? d.evacuation_centers.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.location)}</td><td>${c.current_occupancy} / ${c.max_capacity}</td><td>${esc(c.status)}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="rpt-empty">No evacuation centers recorded.</td></tr>`;
+
+    const txRows = d.transactions.length
+      ? d.transactions.map((t) => `<tr><td>${fmt(t.logged_at)}</td><td>${t.tx_type === "IN" ? "Received (IN)" : "Released (OUT)"}</td><td>${esc(t.item_name)}</td><td>${t.tx_type === "IN" ? "+" : "-"}${t.quantity} ${esc(t.unit)}</td><td>${esc(t.tx_type === "IN" && t.institution_name ? t.institution_name + " \u2014 " + t.source_or_recipient : t.source_or_recipient)}</td><td>${esc(t.recorded_by_name)}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="rpt-empty">No relief goods movements recorded for this incident.</td></tr>`;
+
+    return `
+      <div class="rpt-head">
+        <h1>CARAGA STATE UNIVERSITY &mdash; NSRC</h1>
+        <p class="rpt-sub">National Service Reserve Corps &middot; Incident Summary Report</p>
+      </div>
+      <table class="rpt-meta">
+        <tr><td>Incident</td><td><strong>${esc(inc.title)}</strong> (${esc(inc.hazard_type)}) &mdash; ${esc(inc.status)}</td></tr>
+        <tr><td>Incident Date</td><td>${esc(inc.incident_date || "Not specified")}</td></tr>
+        <tr><td>Scope</td><td>${esc(scope)}</td></tr>
+        <tr><td>Generated</td><td>${esc(fmt(d.generated_at))} &middot; Prepared by ${esc(currentUser.full_name || currentUser.username)}</td></tr>
+      </table>
+      <h2>Key Figures</h2>
+      <div class="rpt-kpis">${kpis}</div>
+      ${collegeSection}
+      <h2>Affected Student Records (${d.students.length})</h2>
+      <table>
+        <thead><tr><th>#</th><th>College</th><th>Student ID</th><th>Full Name</th><th>Program</th><th>Address / Boarding House</th><th>Impact</th><th>Status</th><th>Shelter</th></tr></thead>
+        <tbody>${studentRows}</tbody>
+      </table>
+      <h2>Evacuation Centers</h2>
+      <table>
+        <thead><tr><th>Center</th><th>Location</th><th>Occupancy</th><th>Status</th></tr></thead>
+        <tbody>${centerRows}</tbody>
+      </table>
+      <h2>Relief Goods Received &amp; Released (Received: ${totalIn} &middot; Released: ${totalOut})</h2>
+      <table>
+        <thead><tr><th>Date</th><th>Movement</th><th>Relief Item</th><th>Quantity</th><th>Source / Recipient</th><th>Recorded By</th></tr></thead>
+        <tbody>${txRows}</tbody>
+      </table>
+      <div class="rpt-sign">
+        <div>Prepared by: <strong>${esc(currentUser.full_name || currentUser.username)}</strong></div>
+        <div>Noted by: CSU NSRC Coordinator</div>
+      </div>
+      <p class="rpt-foot">Generated from the CSU NSRC Centralized Disaster &amp; Relief Tracking System.</p>`;
+  }
+
+  function printReport() {
+    if (!lastReport) return;
+    const css = Array.from(document.styleSheets).map((s) => {
+      try { return Array.from(s.cssRules).map((r) => r.cssText).join("\n"); } catch (_) { return ""; }
+    }).join("\n");
+    const win = window.open("", "_blank", "width=920,height=720");
+    if (!win) { alert("Please allow pop-ups to print or save the report as a PDF."); return; }
+    win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(lastReport.incident.title)} - Summary Report</title><style>${css}
+      body{background:#fff;padding:18px;margin:0} @page{size:A4 portrait;margin:14mm}</style></head><body><div class="rpt">${$("reportPaper").innerHTML}</div></body></html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => { win.print(); }, 250);
+  }
+
+  function downloadCsv() {
+    if (!lastReport) return;
+    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      ["Incident", lastReport.incident.title, "Hazard", lastReport.incident.hazard_type, "Status", lastReport.incident.status, "Date", lastReport.incident.incident_date || ""],
+      [],
+      ["College", "Student ID", "Full Name", "Program", "Address", "Boarding House", "Contact", "Impact", "NSRC Status", "Assigned Shelter"],
+      ...lastReport.students.map((s) => [s.college_code, s.student_id, s.full_name, s.program, s.address, s.boarding_house || "", s.contact_number || "", s.impact_type, s.current_status, s.center_name || ""]),
+      [],
+      ["Date", "Movement", "Relief Item", "Quantity", "Unit", "Source / Recipient", "Recorded By"],
+      ...lastReport.transactions.map((t) => [t.logged_at, t.tx_type, t.item_name, t.quantity, t.unit, t.institution_name ? `${t.institution_name} - ${t.source_or_recipient}` : t.source_or_recipient, t.recorded_by_name])
     ];
-
-    const sections = [];
-    if (admin) {
-      const st = data.college_stats;
-      const sum = (k) => st.reduce((a, c) => a + num(c[k]), 0);
-      sections.push({
-        title: "Summary by college",
-        headers: ["College", "Total affected", "Pending", "In progress", "Sheltered", "Resolved"],
-        rows: st.map((c) => [`${c.college_code} \u2014 ${c.college_name}`, num(c.total_affected), num(c.submitted), num(c.in_progress), num(c.sheltered), num(c.resolved)])
-          .concat([["All colleges", sum("total_affected"), sum("submitted"), sum("in_progress"), sum("sheltered"), sum("resolved")]]),
-        empty: "No college data."
-      });
-    }
-    const impacts = {};
-    S.forEach((s) => { impacts[s.impact_type] = (impacts[s.impact_type] || 0) + 1; });
-    sections.push({ title: "Students by impact type", headers: ["Impact / immediate need", "Students"], rows: Object.entries(impacts).sort((a, b) => b[1] - a[1]), empty: "No affected students recorded." });
-    sections.push({
-      title: "Affected students",
-      headers: (admin ? ["College"] : []).concat(["Student ID", "Full name", "Program", "Address", "Impact", "NSRC status", "Shelter"]),
-      rows: S.map((s) => (admin ? [s.college_code] : []).concat([s.student_id, s.full_name, s.program, s.address, s.impact_type, s.current_status, s.center_name || "\u2014"])),
-      empty: "No affected students recorded for this event."
-    });
-    sections.push({
-      title: "Evacuation centers",
-      headers: ["Center", "Location", "Occupancy", "Status"],
-      rows: data.evacuation_centers.map((c) => [c.name, c.location, `${c.current_occupancy} / ${c.max_capacity}`, c.status]),
-      empty: "No evacuation centers recorded."
-    });
-    sections.push({
-      title: "Relief goods inventory",
-      headers: ["Item", "Category", "Stock on hand", "Total received", "Total released", "Last received", "Last released"],
-      rows: data.inventory.map((i) => [i.item_name, i.category, `${i.quantity_on_hand} ${i.unit}`, `${num(i.total_received)} ${i.unit}`, `${num(i.total_released)} ${i.unit}`, fmt(i.last_received_at), fmt(i.last_released_at)]),
-      empty: "No relief items recorded."
-    });
-    return { meta, kpis, sections, scope, inc, preparedBy: currentUser.full_name };
-  }
-
-  function reportHtml(r) {
-    const table = (s) => `<h2>${esc(s.title)}</h2><table><thead><tr>${s.headers.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>` +
-      (s.rows.length ? s.rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")
-        : `<tr><td colspan="${s.headers.length}" class="rpt-empty">${esc(s.empty)}</td></tr>`) + "</tbody></table>";
-    return `<div class="rpt-head"><h1>CSU NSRC Summary Report</h1><p class="rpt-sub">Caraga State University \u2014 Centralized Incident Intake, Action Monitoring &amp; External Donation Coordination</p></div>` +
-      `<table class="rpt-meta"><tbody>${r.meta.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table>` +
-      `<h2>Key figures</h2><div class="rpt-kpis">${r.kpis.map(([k, v]) => `<div class="rpt-kpi"><b>${esc(v)}</b>${esc(k)}</div>`).join("")}</div>` +
-      r.sections.map(table).join("") +
-      `<div class="rpt-sign"><div>Prepared by: ${esc(r.preparedBy)}</div><div>Noted by:</div></div>` +
-      `<p class="rpt-foot">Generated by the CSU NSRC Tracking System. Figures reflect the database at the time of generation.</p>`;
-  }
-
-  function reportCsv(r) {
-    const q = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const rows = [["CSU NSRC Summary Report"], ...r.meta, [], ["Key figures"], ...r.kpis, []];
-    r.sections.forEach((s) => { rows.push([s.title], s.headers, ...(s.rows.length ? s.rows : [[s.empty]]), []); });
-    return "\ufeff" + rows.map((row) => row.map(q).join(",")).join("\r\n");
-  }
-
-  function showReport() {
-    const ok = !!report;
-    $("reportPrintBtn").classList.toggle("hidden", !ok);
-    $("reportCsvBtn").classList.toggle("hidden", !ok);
-    $("reportHint").classList.toggle("hidden", !ok);
-    $("reportPaper").innerHTML = ok ? reportHtml(report) : '<p class="rpt-empty">No event is selected yet. Record or choose an event first, then generate the report.</p>';
-    openModal("modalReport");
-  }
-  window.openReportModal = function () {
-    report = buildReport(allIncidents.find((i) => i.incident_id === activeIncidentId), dashboardData);
-    showReport();
-  };
-
-  function downloadCsv(r) {
-    const who = r.scope.startsWith("University") ? "University" : currentUser.college_code;
-    const name = `CSU_NSRC_Summary_${slug(who)}_${slug(r.inc.title)}_${new Date().toISOString().slice(0, 10)}.csv`;
-    const url = URL.createObjectURL(new Blob([reportCsv(r)], { type: "text/csv;charset=utf-8" }));
+    const csv = "\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
     const a = document.createElement("a");
-    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `${lastReport.incident.title.replace(/[^a-z0-9_-]+/gi, "_")}_Summary_Report.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
   }
-  $("reportCsvBtn").addEventListener("click", () => { if (report) downloadCsv(report); });
 
-  window.openIncidentReport = async function (incidentId, mode, btn) {
-    const inc = allIncidents.find((i) => i.incident_id === incidentId);
-    if (!inc) return;
-    const label = btn ? btn.textContent : "";
-    if (btn) { btn.disabled = true; btn.textContent = "Preparing..."; }
-    try {
-      const res = await fetch(`/api/dashboard/${incidentId}`);
-      if (!res.ok) throw new Error("fetch failed");
-      const rawData = await res.json();
-      const dbStudents = rawData.students || [];
-      const dbIds = new Set(dbStudents.map((s) => String(s.student_id).toUpperCase()));
-      let seedList = getHtmlSeedStudentsForIncident(incidentId);
-      if (currentUser && currentUser.role !== "CSU_NSRC_ADMIN" && currentUser.college_code) {
-        seedList = seedList.filter((s) => s.college_code === currentUser.college_code);
+  window.openReportModal = async function (incidentId) {
+    const id = incidentId || activeIncidentId;
+    if (!id) { alert("No incident is selected yet."); return; }
+    $("reportPaper").innerHTML = `<p class="text-muted">Preparing report...</p>`;
+    openModal("modalReport");
+    const res = await fetch(`/api/report/${id}`);
+    if (!res.ok) { $("reportPaper").innerHTML = `<p class="error-box">Could not load the report.</p>`; return; }
+    lastReport = await res.json();
+    const seedForInc = getHtmlSeedStudentsForIncident(id);
+    if (seedForInc.length > 0) {
+      const existingIds = new Set((lastReport.students || []).map((s) => String(s.student_id).toUpperCase()));
+      let extra = seedForInc.filter((s) => !existingIds.has(String(s.student_id).toUpperCase()));
+      if (!isAdmin() && currentUser && currentUser.college_code) {
+        extra = extra.filter((s) => s.college_code === currentUser.college_code);
       }
-      rawData.students = [...dbStudents, ...seedList.filter((s) => !dbIds.has(String(s.student_id).toUpperCase()))];
-      if (Array.isArray(rawData.college_stats)) {
-        rawData.college_stats = rawData.college_stats.map((c) => {
-          const cs = rawData.students.filter((s) => s.college_code === c.college_code);
+      lastReport.students = [...(lastReport.students || []), ...extra];
+      if (Array.isArray(lastReport.college_stats)) {
+        lastReport.college_stats = lastReport.college_stats.map((c) => {
+          const colList = lastReport.students.filter((s) => s.college_code === c.college_code);
           return {
             ...c,
-            total_affected: cs.length,
-            submitted: cs.filter((s) => s.current_status === "Submitted").length,
-            in_progress: cs.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
-            sheltered: cs.filter((s) => s.current_status === "Assisted / Sheltered").length,
-            resolved: cs.filter((s) => s.current_status === "Resolved").length
+            total_affected: colList.length,
+            submitted: colList.filter((s) => s.current_status === "Submitted").length,
+            in_progress: colList.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
+            sheltered: colList.filter((s) => s.current_status === "Assisted / Sheltered").length,
+            resolved: colList.filter((s) => s.current_status === "Resolved").length
           };
         });
       }
-      const r = buildReport(inc, rawData);
-      if (mode === "csv") downloadCsv(r);
-      else { report = r; showReport(); }
-    } catch (_) {
-      alert("Could not prepare the report. Please try again.");
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = label; }
     }
+    $("reportPaper").innerHTML = buildReportHtml(lastReport);
   };
 
-  $("reportPrintBtn").addEventListener("click", () => {
-    if (!report) return;
-    const css = document.querySelector('link[rel="stylesheet"]').href;
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>CSU NSRC Summary Report</title><link rel="stylesheet" href="${css}">` +
-      `<style>@page{size:A4;margin:14mm}html,body{background:#fff!important;margin:0!important;padding:0!important;display:block!important}</style></head>` +
-      `<body><div class="rpt">${reportHtml(report)}</div></body></html>`;
-    const frame = document.createElement("iframe");
-    frame.setAttribute("aria-hidden", "true");
-    frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-    frame.onload = () => {
-      const w = frame.contentWindow;
-      w.onafterprint = () => frame.remove();
-      w.focus();
-      w.print();
-      setTimeout(() => frame.remove(), 120000);
-    };
-    document.body.appendChild(frame);
-    frame.srcdoc = doc;
-  });
+  $("reportPrintBtn").addEventListener("click", printReport);
+  $("reportCsvBtn").addEventListener("click", downloadCsv);
+
+  // --- Original Clean All Incidents Summary Table ---
+  window.refreshIncidentSummary = function () {
+    const boxes = document.querySelectorAll("[data-incident-summary]");
+    if (!boxes.length) return;
+    if (!allIncidents || allIncidents.length === 0) {
+      boxes.forEach((b) => (b.innerHTML = `<p class="text-muted text-sm">No incidents recorded yet.</p>`));
+      return;
+    }
+
+    const html = `
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Incident</th>
+              <th>Hazard</th>
+              <th>Date / Period</th>
+              <th>Affected Students</th>
+              <th>Status</th>
+              <th>Summary Report</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${allIncidents.map((inc) => `
+              <tr>
+                <td><strong>${esc(inc.title)}</strong></td>
+                <td>${esc(inc.hazard_type)}</td>
+                <td>${esc(inc.incident_date || "\u2014")}</td>
+                <td><strong>${inc.student_count}</strong></td>
+                <td><span class="badge ${inc.status === "Active" ? "badge-active" : "badge-closed"}">${esc(inc.status)}</span></td>
+                <td><button type="button" class="btn btn-primary btn-sm" onclick="openReportModal(${inc.incident_id})">View / Print / PDF</button></td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+    boxes.forEach((b) => (b.innerHTML = html));
+  };
 })();
 
 
-// --- Original Clean All Incidents Summary Card ---
-(function setupIncidentSummary() {
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-
-  function render(list) {
-    const active = list.filter((i) => i.status === "Active").length;
-    const students = list.reduce((a, i) => a + Number(i.student_count || 0), 0);
-    const html =
-      `<div class="kpi-grid" style="margin-bottom:1rem">` +
-      [["Total incidents", list.length], ["Active", active], ["Closed", list.length - active], ["Students affected (all events)", students]]
-        .map(([l, v]) => `<div class="kpi-card"><span class="kpi-label">${l}</span><strong class="kpi-value">${v}</strong></div>`).join("") + `</div>` +
-      `<div class="table-responsive"><table><thead><tr><th>Incident</th><th>Hazard type</th><th>Date / period</th><th>Affected students</th><th>Status</th><th>Report</th></tr></thead><tbody>` +
-      (list.length ? list.map((i) => `<tr>
-        <td><strong>${esc(i.title)}</strong>${i.incident_id === activeIncidentId ? ' <span class="badge badge-Received">Selected</span>' : ""}</td>
-        <td>${esc(i.hazard_type)}</td><td>${esc(i.incident_date || "\u2014")}</td><td><strong>${i.student_count}</strong></td>
-        <td><span class="badge ${i.status === "Active" ? "badge-active" : "badge-closed"}">${esc(i.status)}</span></td>
-        <td><div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
-          <button type="button" class="btn btn-outline btn-sm" data-inc-action="view" data-inc-id="${i.incident_id}">View / print</button>
-          <button type="button" class="btn btn-gold btn-sm" data-inc-action="csv" data-inc-id="${i.incident_id}">Download CSV</button>
-        </div></td></tr>`).join("")
-        : `<tr><td colspan="6" class="text-muted">No incidents recorded yet.</td></tr>`) +
-      `</tbody></table></div>`;
-    document.querySelectorAll("[data-incident-summary]").forEach((el) => { el.innerHTML = html; });
-  }
-
-  window.refreshIncidentSummary = async function () {
-    try {
-      const res = await fetch("/api/incidents");
-      if (res.ok) {
-        const raw = await res.json();
-        allIncidents = raw.map((inc) => {
-          const seedCount = htmlSeedStudents.filter(
-            (s) => s.incident_title.trim().toLowerCase() === inc.title.trim().toLowerCase()
-          ).length;
-          return { ...inc, student_count: Number(inc.student_count || 0) + seedCount };
-        });
-      }
-    } catch (_) {}
-    render(allIncidents);
-  };
-
-  document.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-inc-action]");
-    if (!btn) return;
-    window.openIncidentReport(Number(btn.dataset.incId), btn.dataset.incAction, btn);
-  });
-})();
-
-
-// --- Filter Affected Student Records (Date-Only PHT Calendar Filter + CSV Export) ---
+// --- Date-Only Record Filter + PHT Calendar + CSV Export ---
 (function setupRecordFilter() {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
-  const flt = {
-    dateYmd: "",
-    calOpen: false,
-    calMonth: new Date(2026, 11, 1) // Defaults to Dec 2026
-  };
+  let selectedDate = "";
+  let calOpen = false;
+  let viewYear = 2026;
+  let viewMonth = 11; // December 2026 (0-indexed)
 
-  function renderCalendar(records) {
-    const calEl = $("fltCal");
-    if (!calEl) return;
-    if (!flt.calOpen) {
-      calEl.classList.add("hidden");
-      $("fltDateBtn").setAttribute("aria-expanded", "false");
-      return;
-    }
+  function getActiveDateSet() {
+    const set = new Set();
+    getAllUnifiedRecords().forEach((r) => {
+      if (r.submitted_ymd) set.add(r.submitted_ymd);
+    });
+    return set;
+  }
 
-    const datesWithRecords = new Set(records.map((r) => r.submitted_ymd).filter(Boolean));
-    const y = flt.calMonth.getFullYear();
-    const mo = flt.calMonth.getMonth();
-    const firstDay = new Date(y, mo, 1).getDay();
-    const daysInMonth = new Date(y, mo + 1, 0).getDate();
-    const totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
+  function formatSelectedDateLabel(ymd) {
+    if (!ymd) return "All dates &#128197;";
+    const [y, m, d] = ymd.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " &#10005;";
+  }
 
-    let cells = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
-      .map((d) => `<div class="cal-dow">${d}</div>`)
-      .join("");
+  function renderCalendar() {
+    const pop = $("fltCal");
+    if (!pop) return;
+    const activeDates = getActiveDateSet();
+    const firstDow = new Date(viewYear, viewMonth, 1).getDay();
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const totalCells = Math.ceil((firstDow + daysInMonth) / 7) * 7;
 
+    let gridHtml = DOW.map((d) => `<div class="cal-dow">${d}</div>`).join("");
     for (let i = 0; i < totalCells; i++) {
-      const d = new Date(y, mo, 1 - firstDay + i);
-      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const hasData = datesWithRecords.has(ymd);
-      const isSelected = flt.dateYmd === ymd;
-      const cls = [
-        "cal-day",
-        d.getMonth() !== mo ? "muted" : "",
-        hasData ? "has-data" : "no-data",
-        isSelected ? "selected" : ""
-      ].filter(Boolean).join(" ");
+      const dt = new Date(viewYear, viewMonth, 1 - firstDow + i);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, "0");
+      const day = String(dt.getDate()).padStart(2, "0");
+      const ymd = `${y}-${m}-${day}`;
+      const isCurrentMonth = dt.getMonth() === viewMonth;
+      const hasData = activeDates.has(ymd);
+      const isSel = selectedDate === ymd;
 
-      cells += `<button type="button" class="${cls}" ${
-        hasData
-          ? `data-flt-cal-pick="${ymd}"`
-          : 'disabled aria-disabled="true" title="No submitted records on this date"'
-      }>${d.getDate()}</button>`;
+      if (hasData) {
+        gridHtml += `<button type="button" class="cal-day has-data ${isCurrentMonth ? "" : "muted"} ${isSel ? "selected" : ""}" data-pick-date="${ymd}" title="Filter records for ${ymd}">${dt.getDate()}</button>`;
+      } else {
+        gridHtml += `<button type="button" class="cal-day no-data ${isCurrentMonth ? "" : "muted"}" disabled title="No records submitted on ${ymd}">${dt.getDate()}</button>`;
+      }
     }
 
-    calEl.innerHTML = `
+    pop.innerHTML = `
       <div class="cal-head">
-        <strong>${flt.calMonth.toLocaleDateString([], { month: "long", year: "numeric" })} (PHT)</strong>
+        <strong>${MONTHS[viewMonth]} ${viewYear}</strong>
         <div class="cal-nav">
-          <button type="button" data-flt-cal-nav="-1" aria-label="Previous month">&lsaquo;</button>
-          <button type="button" data-flt-cal-nav="1" aria-label="Next month">&rsaquo;</button>
+          <button type="button" data-cal-nav="-1" title="Previous month">&lsaquo;</button>
+          <button type="button" data-cal-nav="1" title="Next month">&rsaquo;</button>
         </div>
       </div>
-      <div class="cal-grid">${cells}</div>
+      <div class="cal-grid">${gridHtml}</div>
       <div class="cal-legend">
-        <span><i class="cal-dot cal-dot-green"></i>Has Reports</span>
-        <span><i class="cal-dot cal-dot-gray"></i>No Reports (Disabled)</span>
+        <span><span class="cal-dot cal-dot-green"></span>Has records</span>
+        <span><span class="cal-dot cal-dot-gray"></span>No records</span>
       </div>
-      <button type="button" class="cal-clear-btn" data-flt-cal-clear="1">Show All Dates</button>
+      ${selectedDate ? `<button type="button" class="cal-clear-btn" data-cal-clear="1">Show All Dates</button>` : ""}
     `;
-    calEl.classList.remove("hidden");
-    $("fltDateBtn").setAttribute("aria-expanded", "true");
   }
 
   function getFilteredRecords() {
-    const records = getAllUnifiedRecords();
-    if (!flt.dateYmd) return records;
-    return records.filter((r) => r.submitted_ymd === flt.dateYmd);
+    const all = getAllUnifiedRecords();
+    if (!selectedDate) return all;
+    return all.filter((r) => r.submitted_ymd === selectedDate);
   }
 
-  function renderFilterTable() {
-    const allRecords = getAllUnifiedRecords();
-    renderCalendar(allRecords);
-
-    const rows = getFilteredRecords();
+  function renderTable() {
+    const body = $("fltBody");
+    const countEl = $("fltCount");
     const dateBtn = $("fltDateBtn");
     const dateLabel = $("fltDateLabel");
+    if (!body) return;
+
+    const all = getAllUnifiedRecords();
+    const rows = getFilteredRecords();
+
     if (dateBtn && dateLabel) {
-      dateBtn.classList.toggle("has-date", Boolean(flt.dateYmd));
-      dateLabel.innerHTML = flt.dateYmd
-        ? `${new Date(flt.dateYmd + "T00:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} &#128197;`
-        : "All dates &#128197;";
+      dateBtn.classList.toggle("has-date", Boolean(selectedDate));
+      dateLabel.innerHTML = formatSelectedDateLabel(selectedDate);
     }
 
-    const countEl = $("fltCount");
     if (countEl) {
-      countEl.textContent = `Showing ${rows.length} of ${allRecords.length} submitted record(s)`;
+      countEl.textContent = selectedDate
+        ? `Showing ${rows.length} of ${all.length} records (${selectedDate} PHT)`
+        : `Showing all ${all.length} submitted records`;
     }
 
-    const tbody = $("fltBody");
-    if (!tbody) return;
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="10" class="text-muted">No student records submitted on the selected date.</td></tr>`;
+      body.innerHTML = `<tr><td colspan="10" class="text-muted">No affected student records found for the selected date.</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = rows.map((r) => {
-      const badgeKey = r.current_status.split(" ")[0];
-      const relBadge = r.relief_status === "Released"
-        ? `<span class="badge badge-active">Released</span>`
-        : r.relief_status === "Requested"
-          ? `<span class="badge badge-Submitted">Requested</span>`
-          : `<span class="badge badge-closed">None</span>`;
-
+    body.innerHTML = rows.map((r) => {
+      const badgeKey = (r.current_status || "Submitted").split(" ")[0];
       return `
         <tr>
           <td class="nowrap">${esc(formatPhtTimestamp(r.submitted_at))}</td>
@@ -2750,269 +2693,233 @@ function exportAftermathReport(incidentId) {
           <td><code>${esc(r.student_id)}</code></td>
           <td><strong>${esc(r.full_name)}</strong></td>
           <td>${esc(r.program)}</td>
-          <td>${esc(r.address)}</td>
+          <td>${esc(r.address)}${r.boarding_house ? ` <span class="text-muted">(${esc(r.boarding_house)})</span>` : ""}</td>
           <td>${esc(r.impact_type)}</td>
-          <td>${relBadge}<div class="text-sm text-muted" style="margin-top:2px;">${esc(r.relief_detail)}</div></td>
+          <td>${esc(r.relief_detail || "No relief requested")}</td>
           <td><span class="badge badge-${badgeKey}">${esc(r.current_status)}</span></td>
         </tr>`;
     }).join("");
   }
 
-  function bindEvents() {
-    const btn = $("fltDateBtn");
-    if (btn) {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        flt.calOpen = !flt.calOpen;
-        renderCalendar(getAllUnifiedRecords());
-      });
+  function downloadFilteredCsv() {
+    const rows = getFilteredRecords();
+    if (rows.length === 0) {
+      alert("No records to download for the current filter.");
+      return;
     }
+    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csvRows = [
+      ["Submitted Date & Time (PHT)", "Incident", "College", "Student ID", "Full Name", "Program", "Address", "Boarding House", "Contact", "Impact", "Relief Goods", "NSRC Status", "Assigned Shelter"],
+      ...rows.map((r) => [
+        formatPhtTimestamp(r.submitted_at),
+        r.incident_title,
+        r.college_code,
+        r.student_id,
+        r.full_name,
+        r.program,
+        r.address,
+        r.boarding_house || "",
+        r.contact_number || "",
+        r.impact_type,
+        r.relief_detail || "No relief requested",
+        r.current_status,
+        r.center_name || ""
+      ])
+    ];
+    const csv = "\uFEFF" + csvRows.map((row) => row.map(cell).join(",")).join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const suffix = selectedDate ? selectedDate : "All_Dates";
+    a.download = `CSU_NSRC_Student_Records_${suffix}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
 
-    const cal = $("fltCal");
-    if (cal) {
-      cal.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const nav = e.target.closest("[data-flt-cal-nav]");
-        if (nav) {
-          flt.calMonth = new Date(flt.calMonth.getFullYear(), flt.calMonth.getMonth() + Number(nav.dataset.fltCalNav), 1);
-          renderCalendar(getAllUnifiedRecords());
-          return;
-        }
-        const pick = e.target.closest("[data-flt-cal-pick]");
-        if (pick) {
-          flt.dateYmd = pick.dataset.fltCalPick;
-          flt.calOpen = false;
-          renderFilterTable();
-          return;
-        }
-        if (e.target.closest("[data-flt-cal-clear]")) {
-          flt.dateYmd = "";
-          flt.calOpen = false;
-          renderFilterTable();
-        }
-      });
-    }
+  const dateBtn = $("fltDateBtn");
+  const calPop = $("fltCal");
+  const resetBtn = $("fltReset");
+  const csvBtn = $("fltCsv");
 
-    document.addEventListener("click", (e) => {
-      if (flt.calOpen && !e.target.closest("#fltDateWrap")) {
-        flt.calOpen = false;
-        renderCalendar(getAllUnifiedRecords());
+  if (dateBtn && calPop) {
+    dateBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      calOpen = !calOpen;
+      dateBtn.setAttribute("aria-expanded", calOpen ? "true" : "false");
+      if (calOpen) {
+        if (selectedDate) {
+          const [y, m] = selectedDate.split("-").map(Number);
+          viewYear = y;
+          viewMonth = m - 1;
+        }
+        renderCalendar();
+      }
+      calPop.classList.toggle("hidden", !calOpen);
+    });
+
+    calPop.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const nav = e.target.closest("[data-cal-nav]");
+      if (nav) {
+        const dt = new Date(viewYear, viewMonth + Number(nav.dataset.calNav), 1);
+        viewYear = dt.getFullYear();
+        viewMonth = dt.getMonth();
+        renderCalendar();
+        return;
+      }
+      const pick = e.target.closest("[data-pick-date]");
+      if (pick) {
+        selectedDate = pick.dataset.pickDate;
+        calOpen = false;
+        calPop.classList.add("hidden");
+        dateBtn.setAttribute("aria-expanded", "false");
+        renderTable();
+        return;
+      }
+      const clr = e.target.closest("[data-cal-clear]");
+      if (clr) {
+        selectedDate = "";
+        calOpen = false;
+        calPop.classList.add("hidden");
+        dateBtn.setAttribute("aria-expanded", "false");
+        renderTable();
       }
     });
 
-    const resetBtn = $("fltReset");
-    if (resetBtn) {
-      resetBtn.addEventListener("click", () => {
-        flt.dateYmd = "";
-        flt.calOpen = false;
-        renderFilterTable();
-      });
-    }
-
-    const csvBtn = $("fltCsv");
-    if (csvBtn) {
-      csvBtn.addEventListener("click", () => {
-        const rows = getFilteredRecords();
-        const q = (v) => {
-          const s = String(v ?? "");
-          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-        };
-        const headers = [
-          "Date Submitted (PHT)",
-          "Incident",
-          "College",
-          "Student ID",
-          "Full Name",
-          "Program",
-          "Address",
-          "Boarding House",
-          "Contact Number",
-          "Impact / Need",
-          "Relief Status",
-          "Relief Details",
-          "NSRC Status",
-          "Shelter"
-        ];
-        const csvLines = [
-          headers,
-          ...rows.map((r) => [
-            formatPhtTimestamp(r.submitted_at),
-            r.incident_title,
-            r.college_code,
-            r.student_id,
-            r.full_name,
-            r.program,
-            r.address,
-            r.boarding_house || "",
-            r.contact_number || "",
-            r.impact_type,
-            r.relief_status,
-            r.relief_detail,
-            r.current_status,
-            r.center_name || ""
-          ])
-        ];
-        const csvText = "\ufeff" + csvLines.map((line) => line.map(q).join(",")).join("\r\n");
-        const suffix = flt.dateYmd ? flt.dateYmd : "All_Dates";
-        const url = URL.createObjectURL(new Blob([csvText], { type: "text/csv;charset=utf-8" }));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `CSU_NSRC_Filtered_Records_${suffix}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
-      });
-    }
-  }
-
-  bindEvents();
-  window.refreshRecordFilter = renderFilterTable;
-})();
-
-
-// --- Real-Time Philippine Standard Time (PHT) Clock ---
-(function startRealtimePhtClock() {
-  function formatLivePht() {
-    return new Date().toLocaleString("en-US", {
-      timeZone: "Asia/Manila",
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: true
-    }) + " PHT";
-  }
-
-  function ensureClockBadge() {
-    const sortSelect = document.getElementById("adminInvSort");
-    if (sortSelect && sortSelect.parentElement && !document.getElementById("realtimePhtClock")) {
-      const clockEl = document.createElement("span");
-      clockEl.id = "realtimePhtClock";
-      clockEl.className = "badge badge-active";
-      clockEl.style.marginLeft = "0.6rem";
-      clockEl.style.fontVariantNumeric = "tabular-nums";
-      clockEl.textContent = formatLivePht();
-      sortSelect.parentElement.appendChild(clockEl);
-    }
-    const colSortWrap = document.getElementById("colInvSortWrap");
-    if (colSortWrap && !document.getElementById("colRealtimePhtClock")) {
-      const colClockEl = document.createElement("span");
-      colClockEl.id = "colRealtimePhtClock";
-      colClockEl.className = "badge badge-active";
-      colClockEl.style.fontVariantNumeric = "tabular-nums";
-      colClockEl.textContent = formatLivePht();
-      colSortWrap.appendChild(colClockEl);
-    }
-    document.querySelectorAll("[data-realtime-pht]").forEach((el) => {
-      el.textContent = formatLivePht();
+    document.addEventListener("click", (e) => {
+      if (calOpen && !e.target.closest("#fltDateWrap")) {
+        calOpen = false;
+        calPop.classList.add("hidden");
+        dateBtn.setAttribute("aria-expanded", "false");
+      }
     });
   }
 
-  setInterval(() => {
-    ensureClockBadge();
-    const clockEl = document.getElementById("realtimePhtClock");
-    if (clockEl) clockEl.textContent = formatLivePht();
-    const colClockEl = document.getElementById("colRealtimePhtClock");
-    if (colClockEl) colClockEl.textContent = formatLivePht();
-  }, 1000);
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      selectedDate = "";
+      calOpen = false;
+      if (calPop) calPop.classList.add("hidden");
+      if (dateBtn) dateBtn.setAttribute("aria-expanded", "false");
+      renderTable();
+    });
+  }
+
+  if (csvBtn) {
+    csvBtn.addEventListener("click", downloadFilteredCsv);
+  }
+
+  window.refreshRecordFilter = function () {
+    renderTable();
+    if (calOpen) renderCalendar();
+  };
 })();
 
 
-
-// --- Ampayon Hazard Radar Map (Spider-Man: Brand New Day Tactical Theme) ---
+// --- Ampayon Hazard Radar Map (CSU NSRC Command Theme + OpenStreetMap Tiles) ---
 (function setupAmpayonHazardMap() {
-  const AMPAYON_CENTER = [8.9565, 125.5964]; // Caraga State University / Brgy. Ampayon
+  const AMPAYON_CENTER = [8.9565, 125.5975];
+  const ZONE_COORDS = {
+    "Fire in front CHED": [8.9554, 125.5982],
+    "CSU Incident": [8.9568, 125.5964],
+    "Ampayon Flood": [8.9582, 125.6001]
+  };
+
   let map = null;
   let layerGroup = null;
-  let markersById = {};
   let currentFilter = "all";
   let selectedPinId = null;
 
-  const AMPAYON_ZONES = [
-    {
-      id: "inc-ched-fire",
+  function buildPins() {
+    const records = getAllUnifiedRecords();
+    const byTitle = {};
+    records.forEach((r) => {
+      const k = r.incident_title.trim();
+      if (!byTitle[k]) byTitle[k] = [];
+      byTitle[k].push(r);
+    });
+
+    const pins = [];
+
+    // 1. Recent / Active Incident: Fire in front CHED
+    const chedList = byTitle["Fire in front CHED"] || [];
+    pins.push({
+      id: "pin-ched-fire",
       kind: "recent",
-      hazard: "Fire",
+      badgeText: "Active",
       title: "Fire in front CHED",
       subtitle: "Purok 1–3, Brgy. Ampayon (Across CHED Caraga)",
       date: "Dec 9–10, 2026",
-      coords: [8.9554, 125.5978],
-      radiusMeters: 165,
-      matchTitle: "Fire in front CHED",
-      notes: "Active residential & boarding house fire alert across CHED Caraga near CSU Main Gate."
-    },
-    {
-      id: "inc-csu-campus",
+      coords: ZONE_COORDS["Fire in front CHED"],
+      radiusMeters: 95,
+      affectedCount: chedList.length,
+      colleges: [...new Set(chedList.map((r) => r.college_code))].join(", ") || "CCIS, CEGS, CHASS, COFES",
+      notes: "Active boarding house fire monitoring zone along Maharlika Highway across CHED Caraga."
+    });
+
+    // 2. Past Incident: CSU Incident
+    const csuList = byTitle["CSU Incident"] || [];
+    pins.push({
+      id: "pin-csu-incident",
       kind: "past",
-      hazard: "Campus Incident",
+      badgeText: "Past",
       title: "CSU Incident",
       subtitle: "Caraga State University Main Campus, KM 7 NH1",
       date: "Nov 26, 2026",
-      coords: [8.9576, 125.5952],
-      radiusMeters: 210,
-      matchTitle: "CSU Incident",
-      notes: "Resolved campus emergency response and student medical & shelter assistance."
-    },
-    {
-      id: "inc-ampayon-flood",
+      coords: ZONE_COORDS["CSU Incident"],
+      radiusMeters: 110,
+      affectedCount: csuList.length,
+      colleges: [...new Set(csuList.map((r) => r.college_code))].join(", ") || "CEGS, CMNS, CHASS, COFES",
+      notes: "Past campus-vicinity emergency response; all student cases resolved."
+    });
+
+    // 3. Past Incident: Ampayon Flood
+    const floodList = byTitle["Ampayon Flood"] || [];
+    pins.push({
+      id: "pin-ampayon-flood",
       kind: "past",
-      hazard: "Flash Flood",
+      badgeText: "Past",
       title: "Ampayon Flood",
       subtitle: "Purok 5–8 Low-Lying & Creekside Zone, Brgy. Ampayon",
       date: "Jun 14, 2026 & Nov 18, 2025",
-      coords: [8.9598, 125.6012],
-      radiusMeters: 290,
-      matchTitle: "Ampayon Flood",
-      notes: "Recurring creekside & riverside flooding affecting student boarding houses."
-    },
-    {
-      id: "evac-csu-gym",
+      coords: ZONE_COORDS["Ampayon Flood"],
+      radiusMeters: 135,
+      affectedCount: floodList.length,
+      colleges: [...new Set(floodList.map((r) => r.college_code))].join(", ") || "CAA, CED, CCIS",
+      notes: "Recurring flood-prone residential & boarding house zone in Brgy. Ampayon."
+    });
+
+    // 4. Safe Zone / Evacuation Hub: CSU Main Gymnasium
+    pins.push({
+      id: "pin-csu-gym",
       kind: "shelter",
-      hazard: "Evacuation Center",
+      badgeText: "Safe Hub",
       title: "CSU Main Gymnasium",
       subtitle: "Primary University Evacuation & Relief Hub, Ampayon",
       date: "Open · 24/7 Safe Zone",
-      coords: [8.9562, 125.5945],
+      coords: [8.9547, 125.5966],
       radiusMeters: 0,
-      matchTitle: "",
-      notes: "Designated safe zone for displaced CSU students and boarding house residents."
-    }
-  ];
-
-  function buildPins() {
-    const unified = typeof getAllUnifiedRecords === "function" ? getAllUnifiedRecords() : [];
-    const pins = AMPAYON_ZONES.map((z) => {
-      const affected = z.matchTitle
-        ? unified.filter((r) => r.incident_title.trim().toLowerCase() === z.matchTitle.toLowerCase())
-        : [];
-      return {
-        ...z,
-        affectedCount: affected.length,
-        colleges: [...new Set(affected.map((a) => a.college_code))].join(", ") || "All Colleges"
-      };
+      affectedCount: 0,
+      colleges: "All 7 CSU Colleges",
+      notes: "Designated evacuation center and NSRC relief distribution staging area."
     });
 
+    // Include any newly recorded incidents created by Admin
     (allIncidents || []).forEach((inc, idx) => {
-      const exists = pins.some((p) => p.matchTitle && p.matchTitle.toLowerCase() === inc.title.trim().toLowerCase());
+      const exists = pins.some((p) => p.title.toLowerCase() === inc.title.trim().toLowerCase());
       if (!exists) {
-        const offsetLat = 8.9558 + ((idx % 4) - 1.5) * 0.0014;
-        const offsetLng = 125.5982 + ((idx % 3) - 1) * 0.0016;
-        pins.unshift({
-          id: `dyn-inc-${inc.incident_id}`,
-          kind: inc.status === "Active" ? "recent" : "past",
-          hazard: inc.hazard_type,
+        const isRecent = inc.status === "Active";
+        pins.push({
+          id: `pin-inc-${inc.incident_id}`,
+          kind: isRecent ? "recent" : "past",
+          badgeText: isRecent ? "Active" : "Past",
           title: inc.title,
-          subtitle: `Brgy. Ampayon · ${inc.hazard_type}`,
-          date: inc.incident_date || inc.status,
-          coords: [offsetLat, offsetLng],
-          radiusMeters: 180,
-          affectedCount: Number(inc.student_count || 0),
-          colleges: "University-Wide",
-          notes: `Status: ${inc.status}`
+          subtitle: `${inc.hazard_type} · Brgy. Ampayon / CSU Sector`,
+          date: inc.incident_date || "Recorded Event",
+          coords: [AMPAYON_CENTER[0] + (idx % 2 === 0 ? 0.0012 : -0.0012), AMPAYON_CENTER[1] + 0.0014],
+          radiusMeters: 90,
+          affectedCount: inc.student_count || 0,
+          colleges: "CSU NSRC Monitored",
+          notes: `${inc.hazard_type} incident logged in CSU NSRC Tracking System.`
         });
       }
     });
@@ -3022,52 +2929,53 @@ function exportAftermathReport(incidentId) {
 
   window.getAmpayonMapPins = buildPins;
 
-  function makeRadarIcon(kind) {
-    const cls = kind === "recent" ? "radar-recent" : kind === "past" ? "radar-past" : "radar-shelter";
-    const rings = kind === "shelter" ? "" : `<span class="radar-ring"></span><span class="radar-ring delay"></span>`;
-    return L.divIcon({
-      className: "",
-      html: `<div class="radar-marker-wrap ${cls}">${rings}<span class="radar-core"></span></div>`,
-      iconSize: [48, 48],
-      iconAnchor: [24, 24],
-      popupAnchor: [0, -16]
-    });
-  }
-
   function ensureMap() {
     if (map || typeof L === "undefined") return;
     map = L.map("ampayonRadarMap", { zoomControl: false }).setView(AMPAYON_CENTER, 16);
     L.control.zoom({ position: "bottomleft" }).addTo(map);
 
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19
     }).addTo(map);
 
     layerGroup = L.layerGroup().addTo(map);
   }
 
-  function renderPinsAndList() {
-    ensureMap();
-    if (!map || !layerGroup) return;
+  function createRadarIcon(kind) {
+    const rings = kind === "shelter" ? "" : `<span class="radar-ring"></span><span class="radar-ring delay"></span>`;
+    return L.divIcon({
+      className: "",
+      iconSize: [48, 48],
+      iconAnchor: [24, 24],
+      popupAnchor: [0, -18],
+      html: `<div class="radar-marker-wrap radar-${kind}">${rings}<span class="radar-core"></span></div>`
+    });
+  }
 
-    const q = (document.getElementById("mapPlaceSearch")?.value || "").trim().toLowerCase();
+  function renderPinsAndList() {
+    const listEl = document.getElementById("mapPlaceList");
+    const searchEl = document.getElementById("mapPlaceSearch");
     const clearBtn = document.getElementById("mapSearchClear");
+    if (!listEl) return;
+
+    const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
     if (clearBtn) clearBtn.classList.toggle("hidden", !q);
 
-    const allPins = buildPins();
-    const filtered = allPins.filter((p) => {
-      const matchesTab = currentFilter === "all" || p.kind === currentFilter;
-      const hay = `${p.title} ${p.subtitle} ${p.hazard} ${p.date} ${p.colleges}`.toLowerCase();
-      return matchesTab && hay.includes(q);
+    const pins = buildPins().filter((p) => {
+      const matchFilter = currentFilter === "all" || p.kind === currentFilter;
+      const matchSearch = !q || `${p.title} ${p.subtitle} ${p.colleges} ${p.notes} ${p.date}`.toLowerCase().includes(q);
+      return matchFilter && matchSearch;
     });
 
-    layerGroup.clearLayers();
-    markersById = {};
+    if (layerGroup) layerGroup.clearLayers();
+    const markersById = {};
 
-    filtered.forEach((pin) => {
+    pins.forEach((pin) => {
+      if (!layerGroup) return;
+
       if (pin.radiusMeters > 0) {
-        const color = pin.kind === "recent" ? "#e62429" : "#2563eb";
+        const color = pin.kind === "recent" ? "#dc2626" : "#2563eb";
         L.circle(pin.coords, {
           radius: pin.radiusMeters,
           color,
@@ -3083,19 +2991,19 @@ function exportAftermathReport(incidentId) {
           ? `<span class="badge badge-low">Active Danger Pulse</span>`
           : pin.kind === "past"
             ? `<span class="badge badge-Action">Past Incident</span>`
-            : `<span class="badge badge-Submitted">Safe Evacuation Hub</span>`;
+            : `<span class="badge badge-active">Safe Evacuation Hub</span>`;
 
       const popupHtml = `
         <div style="min-width:225px;font-family:inherit;">
           <div style="margin-bottom:5px;">${statusBadge}</div>
           <strong style="font-size:0.98rem;display:block;color:#ffffff;">${pin.title}</strong>
-          <div style="font-size:0.8rem;color:#9fb3d9;margin:2px 0 6px;">${pin.subtitle}</div>
-          <div style="font-size:0.8rem;color:#e2e8f0;"><strong>Window:</strong> ${pin.date}</div>
-          ${pin.kind !== "shelter" ? `<div style="font-size:0.8rem;color:#e2e8f0;"><strong>Affected Students:</strong> ${pin.affectedCount} (${pin.colleges})</div>` : ""}
-          <p style="font-size:0.78rem;color:#cbd5e1;margin:6px 0 0;">${pin.notes}</p>
+          <div style="font-size:0.8rem;color:#bbf7d0;margin:2px 0 6px;">${pin.subtitle}</div>
+          <div style="font-size:0.8rem;color:#ecfdf5;"><strong>Window:</strong> ${pin.date}</div>
+          ${pin.kind !== "shelter" ? `<div style="font-size:0.8rem;color:#ecfdf5;"><strong>Affected Students:</strong> ${pin.affectedCount} (${pin.colleges})</div>` : ""}
+          <p style="font-size:0.78rem;color:#dcfce7;margin:6px 0 0;">${pin.notes}</p>
         </div>`;
 
-      const marker = L.marker(pin.coords, { icon: makeRadarIcon(pin.kind) })
+      const marker = L.marker(pin.coords, { icon: createRadarIcon(pin.kind) })
         .bindPopup(popupHtml)
         .addTo(layerGroup);
 
@@ -3107,80 +3015,80 @@ function exportAftermathReport(incidentId) {
       markersById[pin.id] = marker;
     });
 
-    const listEl = document.getElementById("mapPlaceList");
-    if (!listEl) return;
-
-    if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="map-place-card text-sm" style="color:#9fb3d9;">No matching signals or locations in Brgy. Ampayon.</div>`;
+    if (pins.length === 0) {
+      listEl.innerHTML = `<div class="map-place-card"><span class="text-sm text-muted">No matching Ampayon locations or incidents.</span></div>`;
       return;
     }
 
-    listEl.innerHTML = filtered
+    listEl.innerHTML = pins
       .map((p) => {
-        const tag =
-          p.kind === "recent"
-            ? `<span class="badge badge-low">Active</span>`
-            : p.kind === "past"
-              ? `<span class="badge badge-Action">Past</span>`
-              : `<span class="badge badge-Submitted">Safe Hub</span>`;
+        const badgeCls =
+          p.kind === "recent" ? "badge-low" : p.kind === "past" ? "badge-Action" : "badge-active";
         return `
-          <div class="map-place-card ${selectedPinId === p.id ? "selected" : ""}" data-pin-id="${p.id}" onclick="focusAmpayonPin('${p.id}')">
-            <div class="map-place-top">
-              <span class="map-place-title">${p.title}</span>
-              ${tag}
-            </div>
-            <div class="map-place-meta">${p.subtitle}</div>
-            <div class="map-place-meta"><strong>${p.date}</strong>${p.kind !== "shelter" ? ` &middot; ${p.affectedCount} student(s)` : ""}</div>
-          </div>`;
+        <div class="map-place-card ${selectedPinId === p.id ? "selected" : ""}" data-pin-id="${p.id}">
+          <div class="map-place-top">
+            <span class="map-place-title">${p.title}</span>
+            <span class="badge ${badgeCls}">${p.badgeText}</span>
+          </div>
+          <div class="map-place-meta">${p.subtitle}</div>
+          <div class="map-place-meta"><strong>${p.date}</strong>${p.kind !== "shelter" ? ` &middot; ${p.affectedCount} student(s)` : ""}</div>
+        </div>`;
       })
       .join("");
-  }
 
-  function highlightCard(id) {
-    document.querySelectorAll(".map-place-card").forEach((el) => {
-      el.classList.toggle("selected", el.dataset.pinId === id);
+    listEl.querySelectorAll(".map-place-card[data-pin-id]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const id = card.dataset.pinId;
+        const pin = pins.find((x) => x.id === id);
+        if (!pin || !map) return;
+        selectedPinId = id;
+        highlightCard(id);
+        map.flyTo(pin.coords, 17, { duration: 0.7 });
+        if (markersById[id]) markersById[id].openPopup();
+      });
     });
   }
 
-  window.focusAmpayonPin = function (id) {
-    const pin = buildPins().find((p) => p.id === id);
-    const marker = markersById[id];
-    if (!pin || !map) return;
-    selectedPinId = id;
-    highlightCard(id);
-    map.flyTo(pin.coords, 17, { duration: 0.8 });
-    if (marker) marker.openPopup();
-  };
-
-  window.resetAmpayonMap = function () {
-    if (!map) return;
-    selectedPinId = null;
-    highlightCard(null);
-    map.flyTo(AMPAYON_CENTER, 16, { duration: 0.7 });
-  };
+  function highlightCard(id) {
+    document.querySelectorAll(".map-place-card").forEach((c) => {
+      c.classList.toggle("selected", c.dataset.pinId === id);
+    });
+  }
 
   window.setMapFilter = function (filter, btn) {
     currentFilter = filter;
-    document.querySelectorAll(".map-pill").forEach((b) => b.classList.remove("active"));
-    if (btn) btn.classList.add("active");
+    document.querySelectorAll(".map-pill").forEach((b) => b.classList.toggle("active", b === btn));
     renderPinsAndList();
   };
 
-  window.filterMapLocations = renderPinsAndList;
+  window.filterMapLocations = function () {
+    renderPinsAndList();
+  };
 
   window.clearMapSearch = function () {
-    const inp = document.getElementById("mapPlaceSearch");
-    if (inp) inp.value = "";
+    const input = document.getElementById("mapPlaceSearch");
+    if (input) input.value = "";
+    renderPinsAndList();
+  };
+
+  window.resetAmpayonMap = function () {
+    selectedPinId = null;
+    if (map) {
+      map.closePopup();
+      map.flyTo(AMPAYON_CENTER, 16, { duration: 0.7 });
+    }
     renderPinsAndList();
   };
 
   window.renderAmpayonRadarMap = function () {
+    ensureMap();
     renderPinsAndList();
-    setTimeout(() => {
-      if (map) map.invalidateSize();
-    }, 120);
+    if (map) {
+      setTimeout(() => map.invalidateSize(), 120);
+    }
   };
 })();
 
-// Initialize session check on load
+
+// Boot application
 checkSession();
