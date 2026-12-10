@@ -238,6 +238,7 @@ function switchAdminView(viewName) {
 
   const isCollegeView = viewName.startsWith("college-");
   document.getElementById("adminView-summary").classList.toggle("hidden", viewName !== "summary");
+  document.getElementById("adminView-hazard-map").classList.toggle("hidden", viewName !== "hazard-map");
   document.getElementById("adminView-college").classList.toggle("hidden", !isCollegeView);
   document.getElementById("adminView-evacuation").classList.toggle("hidden", viewName !== "evacuation");
   document.getElementById("adminView-donations").classList.toggle("hidden", viewName !== "donations");
@@ -245,6 +246,9 @@ function switchAdminView(viewName) {
   document.getElementById("adminView-incidents").classList.toggle("hidden", viewName !== "incidents");
 
 
+  if (viewName === "hazard-map" && window.renderAmpayonRadarMap) {
+    window.renderAmpayonRadarMap();
+  }
   if (isCollegeView) {
     selectedCollegeCode = viewName.replace("college-", "");
     renderSpecificCollegeView();
@@ -394,6 +398,10 @@ function renderAdminPortal() {
   document.getElementById("navBadgeDonations").textContent = incomingTx.length;
   document.getElementById("navBadgeRelief").textContent = dashboardData.inventory.length;
   document.getElementById("navBadgeIncidents").textContent = allIncidents.length;
+  const mapBadge = document.getElementById("navBadgeMap");
+  if (mapBadge && window.getAmpayonMapPins) {
+    mapBadge.textContent = window.getAmpayonMapPins().length;
+  }
 
 
   const stats = dashboardData.college_stats;
@@ -2911,6 +2919,267 @@ function exportAftermathReport(incidentId) {
     const colClockEl = document.getElementById("colRealtimePhtClock");
     if (colClockEl) colClockEl.textContent = formatLivePht();
   }, 1000);
+})();
+
+
+
+// --- Ampayon Hazard Radar Map (Spider-Man: Brand New Day Tactical Theme) ---
+(function setupAmpayonHazardMap() {
+  const AMPAYON_CENTER = [8.9565, 125.5964]; // Caraga State University / Brgy. Ampayon
+  let map = null;
+  let layerGroup = null;
+  let markersById = {};
+  let currentFilter = "all";
+  let selectedPinId = null;
+
+  const AMPAYON_ZONES = [
+    {
+      id: "inc-ched-fire",
+      kind: "recent",
+      hazard: "Fire",
+      title: "Fire in front CHED",
+      subtitle: "Purok 1–3, Brgy. Ampayon (Across CHED Caraga)",
+      date: "Dec 9–10, 2026",
+      coords: [8.9554, 125.5978],
+      radiusMeters: 165,
+      matchTitle: "Fire in front CHED",
+      notes: "Active residential & boarding house fire alert across CHED Caraga near CSU Main Gate."
+    },
+    {
+      id: "inc-csu-campus",
+      kind: "past",
+      hazard: "Campus Incident",
+      title: "CSU Incident",
+      subtitle: "Caraga State University Main Campus, KM 7 NH1",
+      date: "Nov 26, 2026",
+      coords: [8.9576, 125.5952],
+      radiusMeters: 210,
+      matchTitle: "CSU Incident",
+      notes: "Resolved campus emergency response and student medical & shelter assistance."
+    },
+    {
+      id: "inc-ampayon-flood",
+      kind: "past",
+      hazard: "Flash Flood",
+      title: "Ampayon Flood",
+      subtitle: "Purok 5–8 Low-Lying & Creekside Zone, Brgy. Ampayon",
+      date: "Jun 14, 2026 & Nov 18, 2025",
+      coords: [8.9598, 125.6012],
+      radiusMeters: 290,
+      matchTitle: "Ampayon Flood",
+      notes: "Recurring creekside & riverside flooding affecting student boarding houses."
+    },
+    {
+      id: "evac-csu-gym",
+      kind: "shelter",
+      hazard: "Evacuation Center",
+      title: "CSU Main Gymnasium",
+      subtitle: "Primary University Evacuation & Relief Hub, Ampayon",
+      date: "Open · 24/7 Safe Zone",
+      coords: [8.9562, 125.5945],
+      radiusMeters: 0,
+      matchTitle: "",
+      notes: "Designated safe zone for displaced CSU students and boarding house residents."
+    }
+  ];
+
+  function buildPins() {
+    const unified = typeof getAllUnifiedRecords === "function" ? getAllUnifiedRecords() : [];
+    const pins = AMPAYON_ZONES.map((z) => {
+      const affected = z.matchTitle
+        ? unified.filter((r) => r.incident_title.trim().toLowerCase() === z.matchTitle.toLowerCase())
+        : [];
+      return {
+        ...z,
+        affectedCount: affected.length,
+        colleges: [...new Set(affected.map((a) => a.college_code))].join(", ") || "All Colleges"
+      };
+    });
+
+    (allIncidents || []).forEach((inc, idx) => {
+      const exists = pins.some((p) => p.matchTitle && p.matchTitle.toLowerCase() === inc.title.trim().toLowerCase());
+      if (!exists) {
+        const offsetLat = 8.9558 + ((idx % 4) - 1.5) * 0.0014;
+        const offsetLng = 125.5982 + ((idx % 3) - 1) * 0.0016;
+        pins.unshift({
+          id: `dyn-inc-${inc.incident_id}`,
+          kind: inc.status === "Active" ? "recent" : "past",
+          hazard: inc.hazard_type,
+          title: inc.title,
+          subtitle: `Brgy. Ampayon · ${inc.hazard_type}`,
+          date: inc.incident_date || inc.status,
+          coords: [offsetLat, offsetLng],
+          radiusMeters: 180,
+          affectedCount: Number(inc.student_count || 0),
+          colleges: "University-Wide",
+          notes: `Status: ${inc.status}`
+        });
+      }
+    });
+
+    return pins;
+  }
+
+  window.getAmpayonMapPins = buildPins;
+
+  function makeRadarIcon(kind) {
+    const cls = kind === "recent" ? "radar-recent" : kind === "past" ? "radar-past" : "radar-shelter";
+    const rings = kind === "shelter" ? "" : `<span class="radar-ring"></span><span class="radar-ring delay"></span>`;
+    return L.divIcon({
+      className: "",
+      html: `<div class="radar-marker-wrap ${cls}">${rings}<span class="radar-core"></span></div>`,
+      iconSize: [48, 48],
+      iconAnchor: [24, 24],
+      popupAnchor: [0, -16]
+    });
+  }
+
+  function ensureMap() {
+    if (map || typeof L === "undefined") return;
+    map = L.map("ampayonRadarMap", { zoomControl: false }).setView(AMPAYON_CENTER, 16);
+    L.control.zoom({ position: "bottomleft" }).addTo(map);
+
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      maxZoom: 19
+    }).addTo(map);
+
+    layerGroup = L.layerGroup().addTo(map);
+  }
+
+  function renderPinsAndList() {
+    ensureMap();
+    if (!map || !layerGroup) return;
+
+    const q = (document.getElementById("mapPlaceSearch")?.value || "").trim().toLowerCase();
+    const clearBtn = document.getElementById("mapSearchClear");
+    if (clearBtn) clearBtn.classList.toggle("hidden", !q);
+
+    const allPins = buildPins();
+    const filtered = allPins.filter((p) => {
+      const matchesTab = currentFilter === "all" || p.kind === currentFilter;
+      const hay = `${p.title} ${p.subtitle} ${p.hazard} ${p.date} ${p.colleges}`.toLowerCase();
+      return matchesTab && hay.includes(q);
+    });
+
+    layerGroup.clearLayers();
+    markersById = {};
+
+    filtered.forEach((pin) => {
+      if (pin.radiusMeters > 0) {
+        const color = pin.kind === "recent" ? "#e62429" : "#2563eb";
+        L.circle(pin.coords, {
+          radius: pin.radiusMeters,
+          color,
+          weight: 2,
+          dashArray: pin.kind === "recent" ? "" : "6 5",
+          fillColor: color,
+          fillOpacity: pin.kind === "recent" ? 0.18 : 0.12
+        }).addTo(layerGroup);
+      }
+
+      const statusBadge =
+        pin.kind === "recent"
+          ? `<span class="badge badge-low">Active Danger Pulse</span>`
+          : pin.kind === "past"
+            ? `<span class="badge badge-Action">Past Incident</span>`
+            : `<span class="badge badge-Submitted">Safe Evacuation Hub</span>`;
+
+      const popupHtml = `
+        <div style="min-width:225px;font-family:inherit;">
+          <div style="margin-bottom:5px;">${statusBadge}</div>
+          <strong style="font-size:0.98rem;display:block;color:#ffffff;">${pin.title}</strong>
+          <div style="font-size:0.8rem;color:#9fb3d9;margin:2px 0 6px;">${pin.subtitle}</div>
+          <div style="font-size:0.8rem;color:#e2e8f0;"><strong>Window:</strong> ${pin.date}</div>
+          ${pin.kind !== "shelter" ? `<div style="font-size:0.8rem;color:#e2e8f0;"><strong>Affected Students:</strong> ${pin.affectedCount} (${pin.colleges})</div>` : ""}
+          <p style="font-size:0.78rem;color:#cbd5e1;margin:6px 0 0;">${pin.notes}</p>
+        </div>`;
+
+      const marker = L.marker(pin.coords, { icon: makeRadarIcon(pin.kind) })
+        .bindPopup(popupHtml)
+        .addTo(layerGroup);
+
+      marker.on("click", () => {
+        selectedPinId = pin.id;
+        highlightCard(pin.id);
+      });
+
+      markersById[pin.id] = marker;
+    });
+
+    const listEl = document.getElementById("mapPlaceList");
+    if (!listEl) return;
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="map-place-card text-sm" style="color:#9fb3d9;">No matching signals or locations in Brgy. Ampayon.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((p) => {
+        const tag =
+          p.kind === "recent"
+            ? `<span class="badge badge-low">Active</span>`
+            : p.kind === "past"
+              ? `<span class="badge badge-Action">Past</span>`
+              : `<span class="badge badge-Submitted">Safe Hub</span>`;
+        return `
+          <div class="map-place-card ${selectedPinId === p.id ? "selected" : ""}" data-pin-id="${p.id}" onclick="focusAmpayonPin('${p.id}')">
+            <div class="map-place-top">
+              <span class="map-place-title">${p.title}</span>
+              ${tag}
+            </div>
+            <div class="map-place-meta">${p.subtitle}</div>
+            <div class="map-place-meta"><strong>${p.date}</strong>${p.kind !== "shelter" ? ` &middot; ${p.affectedCount} student(s)` : ""}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  function highlightCard(id) {
+    document.querySelectorAll(".map-place-card").forEach((el) => {
+      el.classList.toggle("selected", el.dataset.pinId === id);
+    });
+  }
+
+  window.focusAmpayonPin = function (id) {
+    const pin = buildPins().find((p) => p.id === id);
+    const marker = markersById[id];
+    if (!pin || !map) return;
+    selectedPinId = id;
+    highlightCard(id);
+    map.flyTo(pin.coords, 17, { duration: 0.8 });
+    if (marker) marker.openPopup();
+  };
+
+  window.resetAmpayonMap = function () {
+    if (!map) return;
+    selectedPinId = null;
+    highlightCard(null);
+    map.flyTo(AMPAYON_CENTER, 16, { duration: 0.7 });
+  };
+
+  window.setMapFilter = function (filter, btn) {
+    currentFilter = filter;
+    document.querySelectorAll(".map-pill").forEach((b) => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+    renderPinsAndList();
+  };
+
+  window.filterMapLocations = renderPinsAndList;
+
+  window.clearMapSearch = function () {
+    const inp = document.getElementById("mapPlaceSearch");
+    if (inp) inp.value = "";
+    renderPinsAndList();
+  };
+
+  window.renderAmpayonRadarMap = function () {
+    renderPinsAndList();
+    setTimeout(() => {
+      if (map) map.invalidateSize();
+    }, 120);
+  };
 })();
 
 // Initialize session check on load
