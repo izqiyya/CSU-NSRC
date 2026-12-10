@@ -683,7 +683,7 @@ input:disabled { background: #eef2f0; color: var(--muted); cursor: not-allowed; 
   align-items: center;
   justify-content: center;
   padding: 1rem;
-  z-index: 50;
+  z-index: 1200;
   animation: fade-in 0.15s ease;
 }
 .modal-content {

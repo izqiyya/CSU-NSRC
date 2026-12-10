@@ -452,6 +452,9 @@ function renderAdminPortal() {
   renderIncidentsRecordsView();
   if (window.refreshIncidentSummary) window.refreshIncidentSummary();
   if (window.refreshRecordFilter) window.refreshRecordFilter();
+  if (currentAdminView === "hazard-map" && window.renderAmpayonRadarMap) {
+    window.renderAmpayonRadarMap();
+  }
 }
 
 
@@ -1617,1212 +1620,1328 @@ function exportAftermathReport(incidentId) {
   $("regEntity").addEventListener("change", () => {
     $("regNsrcExtra").classList.toggle("hidden", $("regEntity").value !== "CSU-NSRC");
   });
-  $("showRegisterBtn").onclick = () => showAuthForm("register");
-  $("showLoginBtn").onclick = () => showAuthForm("login");
+  $("showRegisterBtn").addEventListener("click", () => {
+    registerForm.reset();
+    $("regNsrcExtra").classList.add("hidden");
+    $("registerError").classList.add("hidden");
+    showAuthForm("register");
+  });
+  $("showLoginBtn").addEventListener("click", () => {
+    $("loginError").classList.add("hidden");
+    showAuthForm("login");
+  });
 
   registerForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const err = $("registerError");
-    const fail = (msg) => { err.textContent = msg; err.classList.remove("hidden"); };
-    err.classList.add("hidden");
+    const errBox = $("registerError");
+    errBox.classList.add("hidden");
 
-    const data = {
-      full_name: $("regFullName").value.trim(),
-      entity: $("regEntity").value,
-      username: $("regUsername").value.trim(),
-      email: $("regEmail").value.trim(),
-      password: $("regPassword").value,
-      unit: $("regUnit").value,
-      admin_code: $("regAdminCode").value
-    };
-    if (data.entity === "CSU-NSRC") {
-      if (!data.unit) return fail("Select your office within CSU-NSRC.");
-      if (!data.admin_code) return fail("Enter the CSU-NSRC access code.");
+    const password = $("regPassword").value;
+    if (password !== $("regPassword2").value) {
+      errBox.textContent = "Passwords do not match.";
+      errBox.classList.remove("hidden");
+      return;
     }
-    if (data.username.length < 4) return fail("Username must be at least 4 characters.");
-    if (data.password.length < 8) return fail("Password must be at least 8 characters.");
-    if (data.password !== $("regPassword2").value) return fail("Passwords don't match.");
 
-    const btn = e.submitter;
-    btn.disabled = true;
-    try {
-      const res = await fetch("/api/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data)
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) return fail(body.error || body.message || "Could not create the account. Try again.");
-      registerForm.reset();
-      $("regNsrcExtra").classList.add("hidden");
-      showAuthForm("login");
-      const ok = $("loginSuccess");
-      ok.textContent = body.message || "Account created. Sign in with your new username.";
-      ok.classList.remove("hidden");
-    } catch (_) {
-      fail("Network error. Check your connection and try again.");
-    } finally {
-      btn.disabled = false;
+    const res = await fetch("/api/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: $("regFullName").value.trim(),
+        entity: $("regEntity").value,
+        nsrc_unit: $("regEntity").value === "CSU-NSRC" ? $("regUnit").value : "",
+        admin_code: $("regEntity").value === "CSU-NSRC" ? $("regAdminCode").value : "",
+        username: $("regUsername").value.trim(),
+        email: $("regEmail").value.trim(),
+        password
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      errBox.textContent = data.error || "Could not create account.";
+      errBox.classList.remove("hidden");
+      return;
     }
+
+    const chosenEntity = $("regEntity").value;
+    const chosenUsername = $("regUsername").value.trim();
+    registerForm.reset();
+    $("regNsrcExtra").classList.add("hidden");
+    showAuthForm("login");
+    $("loginUsername").value = chosenEntity;
+    $("loginAccountUsername").value = chosenUsername;
+    $("loginPassword").value = "";
+    const okBox = $("loginSuccess");
+    okBox.textContent = `Account "${chosenUsername}" created. Enter your password to sign in.`;
+    okBox.classList.remove("hidden");
   });
 })();
 
 
-// --- My Account: change username / password ---
-(function setupAccountSettings() {
-  const $ = (id) => document.getElementById(id);
+// --- Account menu, My Account modal, and Private Messages ---
+(function setupAccountAndMessages() {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtTime = (s) => {
+    if (!s) return "";
+    const d = parseUtcDate(s);
+    if (Number.isNaN(d.getTime())) return s;
+    const phtNow = toPhtYmd(new Date().toISOString());
+    const phtMsg = toPhtYmd(s);
+    const timePart = d.toLocaleTimeString("en-US", {
+      timeZone: "Asia/Manila",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true
+    });
+    if (phtNow === phtMsg) return `${timePart} PHT`;
+    const datePart = d.toLocaleDateString("en-US", {
+      timeZone: "Asia/Manila",
+      month: "short",
+      day: "numeric"
+    });
+    return `${datePart} ${timePart} PHT`;
+  };
 
-  function say(id, text, ok) {
-    const box = $(id);
-    box.textContent = text;
-    box.className = ok ? "success-box" : "error-box";
+  function closeMenus() {
+    document.querySelectorAll(".account-dropdown").forEach((m) => m.classList.add("hidden"));
+    document.querySelectorAll(".avatar-btn").forEach((b) => b.setAttribute("aria-expanded", "false"));
   }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".account-menu")) closeMenus();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenus();
+  });
 
-  async function send(url, payload) {
-    try {
-      const res = await fetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const body = await res.json().catch(() => ({}));
-      return { ok: res.ok, body };
-    } catch (_) {
-      return { ok: false, body: { error: "Network error. Please try again." } };
+  window.toggleAccountMenu = function (e) {
+    e.stopPropagation();
+    const menu = e.currentTarget.nextElementSibling;
+    const open = menu.classList.contains("hidden");
+    closeMenus();
+    if (open) {
+      menu.classList.remove("hidden");
+      e.currentTarget.setAttribute("aria-expanded", "true");
     }
+  };
+
+  function paintAccount() {
+    if (!currentUser) return;
+    const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+    const name = currentUser.full_name || currentUser.account_username || currentUser.username;
+    const role = isAdmin ? (currentUser.nsrc_unit || "CSU-NSRC") : currentUser.username;
+    const initial = (name.trim()[0] || "?").toUpperCase();
+    document.querySelectorAll(".avatar-initial").forEach((el) => (el.textContent = initial));
+    document.querySelectorAll(".acc-name").forEach((el) => (el.textContent = name));
+    document.querySelectorAll(".acc-sub").forEach((el) => (el.textContent = `@${currentUser.account_username || currentUser.username} · ${role}`));
   }
 
   window.openAccountModal = function () {
-    $("changeUsernameForm").reset();
-    $("changePasswordForm").reset();
-    $("accUsernameMsg").className = "hidden";
-    $("accPasswordMsg").className = "hidden";
-    $("accCurrentUsername").textContent = currentUser ? currentUser.username : "";
+    closeMenus();
+    document.getElementById("accCurrentUsername").textContent = currentUser.account_username || currentUser.username;
+    document.getElementById("changeUsernameForm").reset();
+    document.getElementById("changePasswordForm").reset();
+    document.getElementById("accUsernameMsg").className = "hidden";
+    document.getElementById("accPasswordMsg").className = "hidden";
     openModal("modalAccount");
   };
 
-  $("changeUsernameForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = e.submitter;
-    btn.disabled = true;
-    const { ok, body } = await send("/api/account/username", {
-      new_username: $("accNewUsername").value.trim(),
-      password: $("accUsernamePassword").value
-    });
-    btn.disabled = false;
-    if (!ok) return say("accUsernameMsg", body.error || "Could not change username.", false);
-
-    currentUser.username = body.username;
-    $("accCurrentUsername").textContent = body.username;
-    if (window.renderAccountChip) window.renderAccountChip();
-    if (currentUser.role !== "CSU_NSRC_ADMIN") {
-      $("colPortalTitle").textContent = `${currentUser.username} — ${currentUser.college_code}`;
-    }
-    $("changeUsernameForm").reset();
-    say("accUsernameMsg", "Username updated. Use it the next time you sign in.", true);
-  });
-
-  $("changePasswordForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if ($("accNewPassword").value !== $("accNewPassword2").value) {
-      return say("accPasswordMsg", "New passwords don't match.", false);
-    }
-    const btn = e.submitter;
-    btn.disabled = true;
-    const { ok, body } = await send("/api/account/password", {
-      current_password: $("accOldPassword").value,
-      new_password: $("accNewPassword").value
-    });
-    btn.disabled = false;
-    if (!ok) return say("accPasswordMsg", body.error || "Could not change password.", false);
-    $("changePasswordForm").reset();
-    say("accPasswordMsg", "Password updated.", true);
-  });
-})();
-
-
-// --- Google-style account menu + private messaging ---
-(function setupAccountMenuAndMessaging() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const isAdmin = () => currentUser && currentUser.role === "CSU_NSRC_ADMIN";
-  const modalOpen = () => !$("modalMessages").classList.contains("hidden");
-  let msgTimer = null;
-  let activeThreadId = null;
-  let threads = [];
-  let lastCount = -1;
-
-  window.renderAccountChip = function () {
-    if (!currentUser) return;
-    const name = currentUser.full_name || currentUser.username;
-    const initial = (name.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase();
-    const sub = isAdmin() ? `CSU NSRC · ${currentUser.username}` : `${currentUser.college_code} · ${currentUser.username}`;
-    document.querySelectorAll(".avatar-initial").forEach((el) => (el.textContent = initial));
-    document.querySelectorAll(".acc-name").forEach((el) => (el.textContent = name));
-    document.querySelectorAll(".acc-sub").forEach((el) => (el.textContent = sub));
-  };
-
-  function closeAccountMenus() {
-    document.querySelectorAll(".account-dropdown").forEach((d) => d.classList.add("hidden"));
-    document.querySelectorAll(".avatar-btn").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  function showNotice(el, ok, text) {
+    el.textContent = text;
+    el.className = ok ? "success-box" : "error-box";
   }
-  window.toggleAccountMenu = function (e) {
-    e.stopPropagation();
-    const btn = e.currentTarget;
-    const menu = btn.parentElement.querySelector(".account-dropdown");
-    const wasHidden = menu.classList.contains("hidden");
-    closeAccountMenus();
-    if (wasHidden) {
-      menu.classList.remove("hidden");
-      btn.setAttribute("aria-expanded", "true");
-    }
-  };
-  document.addEventListener("click", (e) => { if (!e.target.closest(".account-dropdown")) closeAccountMenus(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAccountMenus(); });
+
+  document.getElementById("changeUsernameForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const box = document.getElementById("accUsernameMsg");
+    const res = await fetch("/api/account/username", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        new_username: document.getElementById("accNewUsername").value.trim(),
+        password: document.getElementById("accUsernamePassword").value
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) return showNotice(box, false, data.error || "Could not update username.");
+    currentUser = data.user;
+    paintAccount();
+    document.getElementById("accCurrentUsername").textContent = currentUser.account_username;
+    e.target.reset();
+    showNotice(box, true, "Username updated.");
+  });
+
+  document.getElementById("changePasswordForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const box = document.getElementById("accPasswordMsg");
+    const np = document.getElementById("accNewPassword").value;
+    if (np !== document.getElementById("accNewPassword2").value) return showNotice(box, false, "New passwords do not match.");
+    const res = await fetch("/api/account/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        old_password: document.getElementById("accOldPassword").value,
+        new_password: np
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) return showNotice(box, false, data.error || "Could not update password.");
+    e.target.reset();
+    showNotice(box, true, "Password updated.");
+  });
+
+  // --- Private Messages (College <-> CSU NSRC) ---
+  let threads = [];
+  let peerId = null;
+  let lastMsgId = 0;
+  let msgTimer = null;
+
+  function setUnread(n) {
+    document.querySelectorAll(".msg-badge").forEach((b) => {
+      b.textContent = n > 99 ? "99+" : n;
+      b.classList.toggle("hidden", !n);
+    });
+  }
 
   async function refreshUnread() {
-    try {
-      const res = await fetch("/api/messages/unread");
-      if (!res.ok) return;
-      const { unread } = await res.json();
-      document.querySelectorAll(".msg-badge").forEach((b) => {
-        b.textContent = unread > 99 ? "99+" : unread;
-        b.classList.toggle("hidden", !unread);
-      });
-    } catch (_) {}
+    if (!currentUser) return;
+    const res = await fetch("/api/messages/unread");
+    if (res.ok) setUnread((await res.json()).unread);
   }
-
-  window.initAccountUi = function () {
-    window.renderAccountChip();
-    refreshUnread();
-    clearInterval(msgTimer);
-    msgTimer = setInterval(async () => {
-      if (modalOpen()) {
-        if (isAdmin()) await loadThreads();
-        await loadThread(false);
-      }
-      refreshUnread();
-    }, 10000);
-  };
-  window.stopMessagePolling = function () {
-    clearInterval(msgTimer);
-    closeAccountMenus();
-    closeModal("modalMessages");
-  };
 
   function renderThreads() {
-    const q = $("msgSearch").value.trim().toLowerCase();
-    const list = threads.filter((t) => `${t.college_code} ${t.username} ${t.full_name}`.toLowerCase().includes(q));
-    $("msgThreads").innerHTML = list.length
-      ? list.map((t) => `
-        <button type="button" class="msg-thread-item ${t.user_id === activeThreadId ? "active" : ""}" data-uid="${t.user_id}">
-          <span class="msg-thread-top"><strong>${esc(t.college_code || "")} · ${esc(t.username)}</strong>${t.unread ? `<span class="msg-count">${t.unread}</span>` : ""}</span>
-          <span class="msg-thread-snippet">${t.last_body ? esc(t.last_body) : "No messages yet"}</span>
-        </button>`).join("")
-      : `<p class="text-sm text-muted">No matching accounts.</p>`;
+    const q = document.getElementById("msgSearch").value.trim().toLowerCase();
+    const list = threads.filter((t) =>
+      `${t.college_code} ${t.full_name} ${t.account_username} ${t.last_body || ""}`.toLowerCase().includes(q)
+    );
+    document.getElementById("msgThreads").innerHTML =
+      list
+        .map(
+          (t) => `<button type="button" class="msg-thread-item${t.user_id === peerId ? " active" : ""}" data-peer="${t.user_id}">
+            <span class="msg-thread-top"><strong>${esc(t.college_code)} · ${esc(t.full_name || t.account_username)}</strong>${t.unread ? `<span class="msg-count">${t.unread}</span>` : ""}</span>
+            <span class="msg-thread-snippet">${esc(t.last_body || "@" + t.account_username + " — no messages yet")}</span>
+          </button>`
+        )
+        .join("") || '<p class="text-sm text-muted">No matching accounts.</p>';
   }
-  async function loadThreads() {
+
+  async function loadThreads(pickFirst) {
     const res = await fetch("/api/messages/threads");
     if (!res.ok) return;
     threads = await res.json();
+    if (pickFirst && !peerId && threads.length) peerId = threads[0].user_id;
     renderThreads();
+    const active = threads.find((t) => t.user_id === peerId);
+    document.getElementById("msgHeader").textContent = active
+      ? `${active.college_code} — ${active.full_name || active.account_username} (@${active.account_username})`
+      : "No college accounts registered yet";
   }
-  $("msgSearch").addEventListener("input", renderThreads);
-  $("msgThreads").addEventListener("click", (e) => {
-    const item = e.target.closest(".msg-thread-item");
-    if (!item) return;
-    activeThreadId = Number(item.dataset.uid);
-    const t = threads.find((x) => x.user_id === activeThreadId);
-    $("msgHeader").textContent = t ? `${t.college_code} · ${t.full_name} (${t.username})` : "Conversation";
-    lastCount = -1;
-    renderThreads();
-    loadThread(true);
-  });
 
-  async function loadThread(forceScroll) {
-    const list = $("msgList");
-    if (isAdmin() && !activeThreadId) {
-      list.innerHTML = `<p class="msg-empty">Select a college account to start a private conversation.</p>`;
-      $("msgInput").disabled = true;
-      $("msgSend").disabled = true;
+  async function loadMessages(forceScroll) {
+    const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+    const url = isAdmin ? (peerId ? `/api/messages?peer_id=${peerId}` : null) : "/api/messages";
+    const box = document.getElementById("msgList");
+    if (!url) {
+      box.innerHTML = '<p class="msg-empty">College accounts will appear on the left once created.</p>';
       return;
     }
-    $("msgInput").disabled = false;
-    $("msgSend").disabled = false;
-    const res = await fetch(isAdmin() ? `/api/messages?with=${activeThreadId}` : "/api/messages");
+    const res = await fetch(url);
     if (!res.ok) return;
     const msgs = await res.json();
-    if (msgs.length === lastCount && !forceScroll) return;
-    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-    list.innerHTML = msgs.length
-      ? msgs.map((m) => {
-          const mine = m.sender_id === currentUser.user_id;
-          const who = m.role === "CSU_NSRC_ADMIN" ? `CSU NSRC · ${esc(m.username)}` : esc(m.username);
-          const when = new Date(m.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-          return `<div class="msg-bubble ${mine ? "mine" : ""}">${esc(m.body)}<span class="msg-meta">${mine ? "You" : who} · ${esc(when)}</span></div>`;
-        }).join("")
-      : `<p class="msg-empty">No messages yet. ${isAdmin() ? "Send the first one below." : "Write to CSU NSRC below. Only you and the CSU NSRC admins can see this."}</p>`;
-    if (msgs.length !== lastCount && (nearBottom || forceScroll || lastCount === -1)) list.scrollTop = list.scrollHeight;
-    lastCount = msgs.length;
+    const newest = msgs.length ? msgs[msgs.length - 1].message_id : 0;
+    if (!forceScroll && newest === lastMsgId) return;
+    lastMsgId = newest;
+    box.innerHTML = msgs.length
+      ? msgs
+          .map((m) => {
+            const mine = m.sender_id === currentUser.user_id;
+            const who = mine ? "You" : `${m.sender_name || m.sender_username}${m.sender_unit ? " · " + m.sender_unit : ""}`;
+            return `<div class="msg-bubble${mine ? " mine" : ""}">${esc(m.body)}<span class="msg-meta">${esc(who)} · ${esc(fmtTime(m.created_at))}</span></div>`;
+          })
+          .join("")
+      : '<p class="msg-empty">No messages yet. Say hello below.</p>';
+    box.scrollTop = box.scrollHeight;
     refreshUnread();
-    if (isAdmin()) loadThreads();
+    if (isAdmin) loadThreads(false);
   }
 
   window.openMessagesModal = async function () {
-    closeAccountMenus();
-    const admin = isAdmin();
-    $("msgThreadList").classList.toggle("hidden", !admin);
-    $("msgLayout").classList.toggle("msg-admin", admin);
-    $("msgTitle").textContent = admin ? "Messages from Colleges" : "Message CSU NSRC";
-    $("msgHeader").textContent = admin ? "Select a conversation" : "Private conversation with CSU NSRC";
-    $("msgError").classList.add("hidden");
-    $("msgSearch").value = "";
-    activeThreadId = null;
-    lastCount = -1;
+    const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+    document.getElementById("msgLayout").classList.toggle("msg-admin", isAdmin);
+    document.getElementById("msgThreadList").classList.toggle("hidden", !isAdmin);
+    document.getElementById("msgTitle").textContent = isAdmin ? "Private Messages — College Accounts" : "Private Messages — CSU NSRC";
+    document.getElementById("msgHeader").textContent = "Private conversation with CSU NSRC";
+    document.getElementById("msgError").classList.add("hidden");
+    lastMsgId = 0;
     openModal("modalMessages");
-    if (admin) await loadThreads();
-    await loadThread(true);
-    $("msgInput").focus();
+    if (isAdmin) await loadThreads(true);
+    await loadMessages(true);
+    document.getElementById("msgInput").focus();
   };
 
-  async function sendMessage() {
-    const input = $("msgInput");
+  document.getElementById("msgThreads").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-peer]");
+    if (!btn) return;
+    peerId = Number(btn.dataset.peer);
+    lastMsgId = 0;
+    renderThreads();
+    const active = threads.find((t) => t.user_id === peerId);
+    if (active) document.getElementById("msgHeader").textContent = `${active.college_code} — ${active.full_name || active.account_username} (@${active.account_username})`;
+    await loadMessages(true);
+  });
+  document.getElementById("msgSearch").addEventListener("input", renderThreads);
+
+  document.getElementById("msgInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      document.getElementById("msgForm").requestSubmit();
+    }
+  });
+
+  document.getElementById("msgForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = document.getElementById("msgInput");
+    const err = document.getElementById("msgError");
     const body = input.value.trim();
-    const err = $("msgError");
     err.classList.add("hidden");
     if (!body) return;
-    $("msgSend").disabled = true;
-    try {
-      const res = await fetch("/api/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body, to_user_id: isAdmin() ? activeThreadId : undefined })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        err.textContent = data.error || "Could not send the message.";
-        err.classList.remove("hidden");
-        return;
-      }
-      input.value = "";
-      await loadThread(true);
-    } catch (_) {
-      err.textContent = "Network error. Please try again.";
+    const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+    if (isAdmin && !peerId) return;
+    const res = await fetch("/api/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient_id: isAdmin ? peerId : null, body })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      err.textContent = data.error || "Could not send message.";
       err.classList.remove("hidden");
-    } finally {
-      $("msgSend").disabled = false;
-      input.focus();
+      return;
     }
-  }
-  $("msgForm").addEventListener("submit", (e) => { e.preventDefault(); sendMessage(); });
-  $("msgInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    input.value = "";
+    await loadMessages(true);
   });
+
+  window.initAccountUi = function () {
+    paintAccount();
+    refreshUnread();
+    clearInterval(msgTimer);
+    msgTimer = setInterval(() => {
+      refreshUnread();
+      if (!document.getElementById("modalMessages").classList.contains("hidden")) loadMessages(false);
+    }, 5000);
+  };
+  window.stopMessagePolling = () => clearInterval(msgTimer);
 })();
 
 
-// --- Inventory expiration calendar (Admin-controlled) & College read-only view ---
-(function setupInventoryAndExpiration() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const WARN_DAYS = 7;
+// --- College portal: Relief Goods Inventory (stock + received/released log) ---
+(function setupCollegeInventory() {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtQty = (n, unit) => `${Number(n || 0).toLocaleString()} ${esc(unit || "")}`.trim();
+  const fmtDate = (s) => {
+    if (!s) return "\u2014";
+    const d = parseUtcDate(s);
+    if (Number.isNaN(d.getTime())) return s;
+    const datePart = d.toLocaleDateString("en-US", {
+      timeZone: "Asia/Manila",
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
+    const timePart = d.toLocaleTimeString("en-US", {
+      timeZone: "Asia/Manila",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true
+    });
+    return `${datePart}, ${timePart} PHT`;
+  };
+  const fmtDay = (ymd) => {
+    if (!ymd) return "\u2014";
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return ymd;
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  };
+  const getTodayYmd = () => toPhtYmd(new Date().toISOString());
+  const daysUntil = (ymd) => {
+    if (!ymd) return null;
+    const [ty, tm, td] = getTodayYmd().split("-").map(Number);
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return null;
+    return Math.round((new Date(y, m - 1, d) - new Date(ty, tm - 1, td)) / 86400000);
+  };
+
+  function renderExpiryPill(ymd) {
+    if (!ymd) return `<span class="text-muted">\u2014</span>`;
+    const diff = daysUntil(ymd);
+    let cls = "";
+    let badge = "";
+    if (diff < 0) {
+      cls = "is-expired";
+      badge = `<span class="badge badge-expired">Expired</span>`;
+    } else if (diff <= 14) {
+      cls = "is-expiring";
+      badge = `<span class="badge badge-expiring">${diff === 0 ? "Expires today" : `Expires in ${diff}d`}</span>`;
+    }
+    return `<span class="exp-readonly ${cls}">&#128197; ${fmtDay(ymd)}</span> ${badge}`;
+  }
+
+  let tab = "stock";
+  const sort = {
+    stock: { key: "item_name", dir: "asc" },
+    log: { key: "recorded_at", dir: "desc" }
+  };
 
   const COLS = {
     stock: [
-      { key: "item_name", label: "Relief Item", type: "text" },
-      { key: "category", label: "Category", type: "text" },
-      { key: "quantity_on_hand", label: "Stock on Hand", type: "num" },
-      { key: "expiration_date", label: "Expiration Date", type: "date" },
-      { key: "total_received", label: "Total Received", type: "num" },
-      { key: "total_released", label: "Total Released", type: "num" },
-      { key: "last_received_at", label: "Last Received", type: "date" },
-      { key: "last_released_at", label: "Last Released", type: "date" }
+      ["item_name", "Relief Item"],
+      ["category", "Category"],
+      ["quantity_on_hand", "Stock on Hand"],
+      ["expiration_date", "Expiration Date"],
+      ["total_received", "Total Received"],
+      ["total_released", "Total Released"],
+      ["last_received_at", "Last Received"],
+      ["last_released_at", "Last Released"]
     ],
     log: [
-      { key: "logged_at", label: "Date", type: "date" },
-      { key: "move", label: "Movement", type: "text" },
-      { key: "item_name", label: "Relief Item", type: "text" },
-      { key: "quantity", label: "Quantity", type: "num" },
-      { key: "party", label: "Source / Recipient", type: "text" },
-      { key: "recorded_by_name", label: "Recorded By", type: "text" }
+      ["recorded_at", "Date & Time"],
+      ["tx_type", "Type"],
+      ["item_name", "Relief Item"],
+      ["quantity", "Quantity"],
+      ["source_or_recipient", "Received From / Released To"],
+      ["recorded_by_name", "Recorded By"]
     ]
   };
-  const sortState = { stock: { key: "item_name", dir: "asc" }, log: { key: "logged_at", dir: "desc" } };
-  let tab = "stock";
-  let openCalItemId = null;
-  let calViewDate = new Date();
 
-  const fmtDate = (v) => (v ? formatPhtTimestamp(v) : "\u2014");
-  const toYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-  function getArrivedYMD(item) {
-    if (item.date_arrived) return String(item.date_arrived).slice(0, 10);
-    if (item.last_received_at) return toYMD(new Date(item.last_received_at));
-    return null;
+  function cmp(a, b, key) {
+    const va = a[key], vb = b[key];
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (typeof va === "number" && typeof vb === "number") return va - vb;
+    return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: "base" });
   }
 
-  function formatYMDLabel(ymd) {
-    if (!ymd) return "Not Recorded";
-    const [y, m, d] = ymd.split("-").map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-  }
+  function render() {
+    const card = document.getElementById("collegeInventoryCard");
+    if (!card) return;
+    const q = document.getElementById("invSearch").value.trim().toLowerCase();
+    const type = document.getElementById("invTypeFilter").value;
+    const s = sort[tab];
 
-  function getExpiryStatus(expStr, emptyLabel = "Set Date") {
-    if (!expStr) return { state: "none", days: null, label: emptyLabel };
-    const [y, m, d] = expStr.split("-").map(Number);
-    const exp = new Date(y, m - 1, d);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const diffDays = Math.round((exp - today) / 86400000);
-    const shortDate = exp.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+    document.getElementById("invHead").innerHTML =
+      "<tr>" +
+      COLS[tab]
+        .map(([k, label]) => {
+          const active = s.key === k;
+          const aria = active ? (s.dir === "asc" ? "ascending" : "descending") : "none";
+          const arrow = active ? (s.dir === "asc" ? "▲" : "▼") : "⇅";
+          return `<th aria-sort="${aria}"><button type="button" class="sort-btn" data-sort="${k}">${label} <span class="sort-ind" aria-hidden="true">${arrow}</span></button></th>`;
+        })
+        .join("") +
+      "</tr>";
 
-    if (diffDays < 0) return { state: "expired", days: diffDays, label: shortDate };
-    if (diffDays <= WARN_DAYS) return { state: "expiring", days: diffDays, label: shortDate };
-    return { state: "ok", days: diffDays, label: shortDate };
-  }
+    const inc = allIncidents.find((i) => i.incident_id === activeIncidentId);
+    const note = document.getElementById("invNote");
+    const alertBox = document.getElementById("invExpiryAlert");
 
-  function renderExpiryAlertBox(boxId, active) {
-    const alertBox = $(boxId);
-    if (!alertBox) return;
-    if (!active) {
-      alertBox.classList.add("hidden");
-      return;
-    }
-    const alerts = [];
-    dashboardData.inventory.forEach((item) => {
-      const st = getExpiryStatus(item.expiration_date);
-      if (st.state === "expiring") {
-        const when = st.days === 0 ? "today" : `in ${st.days} day(s) (${st.label})`;
-        alerts.push(`<strong>EXPIRING SOON:</strong> ${esc(item.item_name)} expires ${when}.`);
+    if (tab === "stock") {
+      if (note) note.textContent = "Current NSRC warehouse balance with expiration dates set by Central Admin, plus total received & released across all events. Click a column heading to sort.";
+      const allItems = dashboardData.inventory || [];
+      const expired = allItems.filter((i) => i.expiration_date && daysUntil(i.expiration_date) < 0);
+      const expiringSoon = allItems.filter((i) => i.expiration_date && daysUntil(i.expiration_date) >= 0 && daysUntil(i.expiration_date) <= 14);
+      if (alertBox) {
+        if (expired.length || expiringSoon.length) {
+          const msgs = [];
+          if (expired.length) msgs.push(`<strong>Expired (${expired.length}):</strong> ${expired.map((i) => `${esc(i.item_name)} (${fmtDay(i.expiration_date)})`).join(", ")}`);
+          if (expiringSoon.length) msgs.push(`<strong>Expiring within 14 days (${expiringSoon.length}):</strong> ${expiringSoon.map((i) => `${esc(i.item_name)} (${fmtDay(i.expiration_date)})`).join(", ")}`);
+          alertBox.innerHTML = `&#9888; <strong>Expiration Alert:</strong> ${msgs.join(" &nbsp;|&nbsp; ")}`;
+          alertBox.classList.remove("hidden");
+        } else {
+          alertBox.classList.add("hidden");
+        }
       }
-    });
-    if (alerts.length === 0) {
-      alertBox.classList.add("hidden");
+
+      const rows = allItems
+        .filter((i) => `${i.item_name} ${i.category}`.toLowerCase().includes(q))
+        .sort((a, b) => (s.dir === "asc" ? 1 : -1) * cmp(a, b, s.key));
+      document.getElementById("invCount").textContent = `${rows.length} item(s)`;
+      document.getElementById("invBody").innerHTML = rows.length
+        ? rows
+            .map(
+              (i) => `<tr>
+                <td><strong>${esc(i.item_name)}</strong></td>
+                <td>${esc(i.category)}</td>
+                <td><strong>${Number(i.quantity_on_hand || 0).toLocaleString()}</strong> ${esc(i.unit)}</td>
+                <td>${renderExpiryPill(i.expiration_date)}</td>
+                <td>${fmtQty(i.total_received, i.unit)}</td>
+                <td>${fmtQty(i.total_released, i.unit)}</td>
+                <td>${fmtDate(i.last_received_at)}</td>
+                <td>${fmtDate(i.last_released_at)}</td>
+              </tr>`
+            )
+            .join("")
+        : `<tr><td colspan="8" class="text-muted">No relief items match your search.</td></tr>`;
     } else {
-      alertBox.innerHTML = alerts.join("<br>");
-      alertBox.classList.remove("hidden");
+      if (alertBox) alertBox.classList.add("hidden");
+      if (note) note.textContent = inc
+        ? `Movements recorded under ${inc.title}. Switch Active Event in the top bar to view another incident.`
+        : "Movements recorded under the selected incident.";
+      const rows = (dashboardData.transactions || [])
+        .filter((t) => (!type || t.tx_type === type) && `${t.item_name} ${t.source_or_recipient} ${t.institution_name || ""} ${t.recorded_by_name}`.toLowerCase().includes(q))
+        .sort((a, b) => (s.dir === "asc" ? 1 : -1) * cmp(a, b, s.key));
+      document.getElementById("invCount").textContent = `${rows.length} record(s)`;
+      document.getElementById("invBody").innerHTML = rows.length
+        ? rows
+            .map((t) => {
+              const incoming = t.tx_type === "IN";
+              const who = incoming && t.institution_name ? `${t.institution_name} — ${t.source_or_recipient}` : t.source_or_recipient;
+              return `<tr>
+                <td>${fmtDate(t.recorded_at)}</td>
+                <td><span class="badge ${incoming ? "badge-active" : "badge-Submitted"}">${incoming ? "Received (IN)" : "Released (OUT)"}</span></td>
+                <td><strong>${esc(t.item_name)}</strong></td>
+                <td>${incoming ? "+" : "-"}${fmtQty(t.quantity, t.unit)}</td>
+                <td>${esc(who)}</td>
+                <td>${esc(t.recorded_by_name)}</td>
+              </tr>`;
+            })
+            .join("")
+        : `<tr><td colspan="6" class="text-muted">No received or released movements recorded for this incident yet.</td></tr>`;
     }
   }
 
-  function buildAdminMiniCalendarHtml(item) {
-    const y = calViewDate.getFullYear();
-    const mo = calViewDate.getMonth();
-    const firstDay = new Date(y, mo, 1).getDay();
-    const daysInMonth = new Date(y, mo + 1, 0).getDate();
-    const todayStr = toYMD(new Date());
-    const st = getExpiryStatus(item.expiration_date);
-    const arrivedYMD = getArrivedYMD(item);
+  document.querySelectorAll("[data-invtab]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      tab = btn.dataset.invtab;
+      document.querySelectorAll("[data-invtab]").forEach((b) => b.classList.toggle("active", b === btn));
+      document.getElementById("invTypeFilter").classList.toggle("hidden", tab !== "log");
+      render();
+    })
+  );
+  document.getElementById("invHead").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-sort]");
+    if (!btn) return;
+    const k = btn.dataset.sort;
+    const s = sort[tab];
+    s.dir = s.key === k && s.dir === "asc" ? "desc" : "asc";
+    s.key = k;
+    render();
+  });
+  document.getElementById("invSearch").addEventListener("input", render);
+  document.getElementById("invTypeFilter").addEventListener("change", render);
 
-    let cells = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
-      .map((d) => `<div class="exp-mini-dow">${d}</div>`)
-      .join("");
+  window.renderCollegeInventory = render;
+})();
 
-    const totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
-    for (let i = 0; i < totalCells; i++) {
-      const d = new Date(y, mo, 1 - firstDay + i);
-      const ymd = toYMD(d);
-      const isBeforeArrival = arrivedYMD ? ymd < arrivedYMD : false;
+
+// --- Admin portal: Relief Goods Inventory with Expiration Dropdown Calendar & Arrival Dates ---
+(function setupAdminReliefInventory() {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+  let openItemId = null;
+  let calYear = new Date().getFullYear();
+  let calMonth = new Date().getMonth();
+
+  const getTodayYmd = () => toPhtYmd(new Date().toISOString());
+
+  function parseYmd(ymd) {
+    if (!ymd) return null;
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return null;
+    return new Date(y, m - 1, d);
+  }
+
+  function formatDisplayDate(ymd) {
+    const dt = parseYmd(ymd);
+    if (!dt) return "Set Date";
+    return dt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function daysUntil(ymd) {
+    const dt = parseYmd(ymd);
+    const todayDt = parseYmd(getTodayYmd());
+    if (!dt || !todayDt) return null;
+    return Math.round((dt - todayDt) / 86400000);
+  }
+
+  function buildCalendarHtml(item) {
+    const firstDow = new Date(calYear, calMonth, 1).getDay();
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const prevMonthDays = new Date(calYear, calMonth, 0).getDate();
+    const todayYmd = getTodayYmd();
+    const minYmd = item.date_arrived || "";
+
+    let cells = DOW.map((d) => `<div class="exp-mini-dow">${d}</div>`).join("");
+
+    for (let i = firstDow - 1; i >= 0; i--) {
+      cells += `<button type="button" class="exp-mini-day muted" disabled>${prevMonthDays - i}</button>`;
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const ymd = `${calYear}-${String(calMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const isBeforeArrival = minYmd && ymd < minYmd;
       const isTarget = item.expiration_date === ymd;
+      const isToday = ymd === todayYmd;
+      const diff = daysUntil(ymd);
       const cls = [
         "exp-mini-day",
-        d.getMonth() !== mo ? "muted" : "",
-        ymd === todayStr ? "today" : "",
         isBeforeArrival ? "is-disabled" : "",
-        isTarget ? `exp-target ${st.state === "expiring" ? "soon" : ""}` : ""
+        isToday ? "today" : "",
+        isTarget ? "exp-target" : "",
+        isTarget && diff !== null && diff >= 0 && diff <= 14 ? "soon" : ""
       ].filter(Boolean).join(" ");
-      cells += `<button type="button" class="${cls}" ${isBeforeArrival ? 'disabled title="Cannot pick a date before relief arrived at NSRC office"' : `data-pick-exp="${ymd}" data-item-id="${item.item_id}"`}>${d.getDate()}</button>`;
+      cells += `<button type="button" class="${cls}" ${isBeforeArrival ? 'disabled title="Cannot expire before arrival date"' : `data-pick-date="${ymd}"`}>${day}</button>`;
     }
 
-    let statusNote = arrivedYMD
-      ? `Arrived at NSRC: <strong>${formatYMDLabel(arrivedYMD)}</strong>. Dates before arrival are restricted.`
-      : "Click any date to set expiration.";
-    if (st.state === "expired") statusNote = `<span style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
-    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires ${st.days === 0 ? "today" : `in ${st.days} day(s)`}</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
-    else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
+    const totalCells = firstDow + daysInMonth;
+    const rem = totalCells % 7 === 0 ? 0 : 7 - (totalCells % 7);
+    for (let nextDay = 1; nextDay <= rem; nextDay++) {
+      cells += `<button type="button" class="exp-mini-day muted" disabled>${nextDay}</button>`;
+    }
 
     return `
-      <div class="exp-popover" onclick="event.stopPropagation()">
+      <div class="exp-popover" data-exp-popover="${item.item_id}">
         <div class="exp-pop-head">
-          <strong>${calViewDate.toLocaleDateString([], { month: "short", year: "numeric" })}</strong>
+          <strong>${MONTHS[calMonth]} ${calYear}</strong>
           <div class="exp-pop-nav">
-            <button type="button" data-exp-nav="-1">&lsaquo;</button>
-            <button type="button" data-exp-nav="1">&rsaquo;</button>
+            <button type="button" data-cal-nav="-1" aria-label="Previous month">&lsaquo;</button>
+            <button type="button" data-cal-nav="1" aria-label="Next month">&rsaquo;</button>
           </div>
         </div>
         <div class="exp-mini-grid">${cells}</div>
-        <div class="exp-pop-foot">${statusNote}</div>
+        <div class="exp-pop-foot">
+          ${minYmd ? `<div class="text-muted" style="margin-bottom:0.35rem;">Arrived: <strong>${formatDisplayDate(minYmd)}</strong> (earlier dates locked)</div>` : ""}
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="text-muted">${item.expiration_date ? formatDisplayDate(item.expiration_date) : "No expiration"}</span>
+            ${item.expiration_date ? `<button type="button" class="btn btn-ghost btn-sm" data-clear-exp="${item.item_id}">Clear</button>` : ""}
+          </div>
+        </div>
       </div>`;
   }
 
-  const phtDay = (iso) => toPhtYmd(iso);
-  const phtToday = () => phtDay(new Date().toISOString());
-  function listedIso(item) { return item.listed_at || item.created_at || null; }
-  function listedTs(item) {
-    const iso = listedIso(item);
-    if (iso) {
-      const parsed = parseUtcDate(iso).getTime();
-      if (!Number.isNaN(parsed)) return parsed;
-    }
-    const a = getArrivedYMD(item);
-    return a ? Date.parse(a + "T00:00:00+08:00") : 0;
-  }
-  function listedCell(item, arrivedLabel) {
-    const iso = listedIso(item);
-    if (!iso) return `${esc(arrivedLabel)}<br><span class="text-muted text-sm">time not recorded</span>`;
-    const when = formatPhtTimestamp(iso);
-    const today = phtDay(iso) === phtToday() ? ' <span class="badge badge-active">Listed today</span>' : "";
-    return `${esc(when)}${today}`;
-  }
-  function sortedAdminInventory() {
-    const mode = ($("adminInvSort") || {}).value || "listed_desc";
-    const list = dashboardData.inventory.slice();
-    const last = (a, b, av, bv, dir) => (!av && !bv ? 0 : !av ? 1 : !bv ? -1 : dir * (av < bv ? -1 : av > bv ? 1 : 0));
-    const byId = (a, b) => (b.item_id || 0) - (a.item_id || 0);
-    const cmp = {
-      listed_desc: (a, b) => listedTs(b) - listedTs(a) || byId(a, b),
-      listed_asc: (a, b) => listedTs(a) - listedTs(b) || -byId(a, b),
-      name: (a, b) => String(a.item_name).localeCompare(String(b.item_name), undefined, { sensitivity: "base" }),
-      arrival_desc: (a, b) => last(a, b, getArrivedYMD(a), getArrivedYMD(b), -1) || listedTs(b) - listedTs(a),
-      exp_asc: (a, b) => last(a, b, a.expiration_date, b.expiration_date, 1),
-      stock_asc: (a, b) => Number(a.quantity_on_hand) - Number(b.quantity_on_hand)
-    }[mode];
-    const sorted = list.sort(cmp);
-    const todayCount = list.filter((i) => listedIso(i) && phtDay(listedIso(i)) === phtToday()).length;
-    const counter = $("adminInvCount");
-    if (counter) counter.textContent = `${list.length} item${list.length === 1 ? "" : "s"} \u00b7 ${todayCount} listed today`;
-    return sorted;
-  }
-
-  function renderAdminReliefInventory() {
-    renderExpiryAlertBox("adminInvExpiryAlert", true);
-    const invBody = $("inventoryTableBody");
-    if (!invBody) return;
-
-    if (dashboardData.inventory.length === 0) {
-      invBody.innerHTML = `<tr><td colspan="8" class="text-muted">No active relief items. Click "+ Add Relief Item" to add stock.</td></tr>`;
+  async function saveExpirationDate(itemId, newDate) {
+    const targetItem = (dashboardData.inventory || []).find((i) => i.item_id === itemId);
+    if (targetItem && targetItem.date_arrived && newDate && newDate < targetItem.date_arrived) {
+      alert(`Expiration date cannot be earlier than the arrival date (${formatDisplayDate(targetItem.date_arrived)}).`);
       return;
     }
 
-    invBody.innerHTML = sortedAdminInventory().map((item) => {
-      const low = item.quantity_on_hand <= item.reorder_threshold;
-      const arrivedYMD = getArrivedYMD(item);
-      const arrivedLabel = formatYMDLabel(arrivedYMD);
-      const exp = getExpiryStatus(item.expiration_date, "Set Expiration");
-      const isOpen = openCalItemId === item.item_id;
-      const trigClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
-      const warnBadge = exp.state === "expired"
-        ? `<span class="badge badge-expired">Expired</span>`
-        : exp.state === "expiring"
-          ? `<span class="badge badge-expiring">${exp.days === 0 ? "Expires today" : `Expires in ${exp.days}d`}</span>`
-          : "";
+    if (targetItem && targetItem._isHtmlSeed) {
+      targetItem.expiration_date = newDate || null;
+      openItemId = null;
+      renderAdminReliefInventory();
+      if (window.renderCollegeInventory) window.renderCollegeInventory();
+      return;
+    }
 
-      return `
+    const res = await fetch(`/api/inventory/${itemId}/expiration`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expiration_date: newDate || "" })
+    });
+    if (res.ok) {
+      openItemId = null;
+      await refreshDashboard();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || "Could not update expiration date.");
+    }
+  }
+
+  function renderAdminReliefInventory() {
+    const tbody = document.getElementById("inventoryTableBody");
+    const alertBox = document.getElementById("adminInvExpiryAlert");
+    if (!tbody) return;
+
+    const rawItems = dashboardData.inventory || [];
+    const sortBy = (document.getElementById("adminInvSort") || {}).value || "listed_desc";
+    const items = [...rawItems].sort((a, b) => {
+      if (sortBy === "listed_asc") return (a.item_id || 0) - (b.item_id || 0);
+      if (sortBy === "name") return String(a.item_name || "").localeCompare(String(b.item_name || ""));
+      if (sortBy === "arrival_desc") return String(b.date_arrived || "").localeCompare(String(a.date_arrived || ""));
+      if (sortBy === "exp_asc") {
+        if (!a.expiration_date && !b.expiration_date) return 0;
+        if (!a.expiration_date) return 1;
+        if (!b.expiration_date) return -1;
+        return String(a.expiration_date).localeCompare(String(b.expiration_date));
+      }
+      if (sortBy === "stock_asc") return Number(a.quantity_on_hand || 0) - Number(b.quantity_on_hand || 0);
+      return (b.item_id || 0) - (a.item_id || 0);
+    });
+    const countEl = document.getElementById("adminInvCount");
+    if (countEl) countEl.textContent = `Showing ${items.length} ${items.length === 1 ? "item" : "items"}`;
+    const expired = items.filter((i) => i.expiration_date && daysUntil(i.expiration_date) < 0);
+    const expiringSoon = items.filter((i) => i.expiration_date && daysUntil(i.expiration_date) >= 0 && daysUntil(i.expiration_date) <= 14);
+
+    if (alertBox) {
+      if (expired.length || expiringSoon.length) {
+        const parts = [];
+        if (expired.length) {
+          parts.push(`<strong>Expired (${expired.length}):</strong> ${expired.map((i) => `${esc(i.item_name)} (${formatDisplayDate(i.expiration_date)})`).join(", ")}`);
+        }
+        if (expiringSoon.length) {
+          parts.push(`<strong>Expiring within 14 days (${expiringSoon.length}):</strong> ${expiringSoon.map((i) => `${esc(i.item_name)} (${formatDisplayDate(i.expiration_date)})`).join(", ")}`);
+        }
+        alertBox.innerHTML = `&#9888; <strong>Inventory Expiration Warning:</strong> ${parts.join(" &nbsp;|&nbsp; ")}`;
+        alertBox.classList.remove("hidden");
+      } else {
+        alertBox.classList.add("hidden");
+      }
+    }
+
+    if (items.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="text-muted">No relief items registered yet. Click "+ Add Relief Item" to add stock.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = items
+      .map((i) => {
+        const low = i.quantity_on_hand <= i.reorder_threshold;
+        const diff = i.expiration_date ? daysUntil(i.expiration_date) : null;
+        let trigClass = "";
+        let statusBadge = "";
+
+        if (diff !== null) {
+          if (diff < 0) {
+            trigClass = "is-expired";
+            statusBadge = `<span class="badge badge-expired">Expired</span>`;
+          } else if (diff <= 14) {
+            trigClass = "is-expiring";
+            statusBadge = `<span class="badge badge-expiring">${diff === 0 ? "Expires today" : `Expires in ${diff}d`}</span>`;
+          }
+        }
+
+        const isOpen = openItemId === i.item_id;
+        return `
         <tr>
-          <td><strong>${esc(item.item_name)}</strong></td>
-          <td>${esc(item.category)}</td>
-          <td>${esc(item.unit)}</td>
-          <td>${item.reorder_threshold} ${esc(item.unit)}</td>
-          <td>
-            <strong>${item.quantity_on_hand}</strong> ${esc(item.unit)}
-            ${low ? `<span class="badge badge-low">Low Stock</span>` : ""}
-          </td>
-          <td><span class="arrived-pill">&#128230; ${esc(arrivedLabel)}</span></td>
-          <td>${listedCell(item, arrivedLabel)}</td>
+          <td><strong>${esc(i.item_name)}</strong> ${low ? '<span class="badge badge-low">Low Stock</span>' : ""}</td>
+          <td>${esc(i.category)}</td>
+          <td>${esc(i.unit)}</td>
+          <td>${i.reorder_threshold} ${esc(i.unit)}</td>
+          <td><strong>${i.quantity_on_hand}</strong> ${esc(i.unit)}</td>
+          <td>${i.date_arrived ? `<span class="arrived-pill">&#128230; ${formatDisplayDate(i.date_arrived)}</span>` : '<span class="text-muted">&mdash;</span>'}</td>
+          <td class="nowrap">${formatPhtTimestamp(i.created_at || (i.date_arrived ? i.date_arrived + "T08:00:00+08:00" : ""))}</td>
           <td>
             <div class="exp-dropdown-wrap">
-              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${item.item_id}" title="Set expiration date (restricted to on or after ${esc(arrivedLabel)})">
-                &#128197; ${esc(exp.label)} &#9662;
+              <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${i.item_id}" aria-expanded="${isOpen}">
+                <span>&#128197; ${formatDisplayDate(i.expiration_date)}</span>
+                <span aria-hidden="true">&#9662;</span>
               </button>
-              ${warnBadge}
-              ${isOpen ? buildAdminMiniCalendarHtml(item) : ""}
+              ${statusBadge}
+              ${isOpen ? buildCalendarHtml(i) : ""}
             </div>
           </td>
         </tr>`;
-    }).join("");
+      })
+      .join("");
   }
 
-  if ($("adminInvSort")) $("adminInvSort").addEventListener("change", renderAdminReliefInventory);
-
-  $("inventoryTableBody").addEventListener("click", async (e) => {
+  document.addEventListener("click", (e) => {
     const toggleBtn = e.target.closest("[data-exp-toggle]");
     if (toggleBtn) {
       e.stopPropagation();
       const id = Number(toggleBtn.dataset.expToggle);
-      if (openCalItemId === id) {
-        openCalItemId = null;
+      if (openItemId === id) {
+        openItemId = null;
       } else {
-        openCalItemId = id;
-        const item = dashboardData.inventory.find((i) => i.item_id === id);
-        const arrivedYMD = item ? getArrivedYMD(item) : null;
-        if (item && item.expiration_date) {
-          const [y, m] = item.expiration_date.split("-").map(Number);
-          calViewDate = new Date(y, m - 1, 1);
-        } else if (arrivedYMD) {
-          const [y, m] = arrivedYMD.split("-").map(Number);
-          calViewDate = new Date(y, m - 1, 1);
-        } else {
-          calViewDate = new Date();
-          calViewDate.setDate(1);
-        }
+        openItemId = id;
+        const item = (dashboardData.inventory || []).find((x) => x.item_id === id);
+        const refDate = parseYmd(item && (item.expiration_date || item.date_arrived)) || parseYmd(getTodayYmd());
+        calYear = refDate.getFullYear();
+        calMonth = refDate.getMonth();
       }
       renderAdminReliefInventory();
       return;
     }
 
-    const navBtn = e.target.closest("[data-exp-nav]");
+    const navBtn = e.target.closest("[data-cal-nav]");
     if (navBtn) {
       e.stopPropagation();
-      calViewDate = new Date(calViewDate.getFullYear(), calViewDate.getMonth() + Number(navBtn.dataset.expNav), 1);
+      calMonth += Number(navBtn.dataset.calNav);
+      if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+      if (calMonth > 11) { calMonth = 0; calYear += 1; }
       renderAdminReliefInventory();
       return;
     }
 
-    const pickBtn = e.target.closest("[data-pick-exp]");
-    if (pickBtn) {
+    const pickBtn = e.target.closest("[data-pick-date]");
+    if (pickBtn && openItemId !== null) {
       e.stopPropagation();
-      const itemId = Number(pickBtn.dataset.itemId);
-      const pickedDate = pickBtn.dataset.pickExp;
-      const targetItem = dashboardData.inventory.find((i) => i.item_id === itemId);
-      const arrivedYMD = targetItem ? getArrivedYMD(targetItem) : null;
-
-      if (arrivedYMD && pickedDate < arrivedYMD) {
-        alert(`Expiration date cannot be earlier than the date the relief arrived at the NSRC office (${formatYMDLabel(arrivedYMD)}).`);
-        return;
-      }
-
-      if (targetItem && targetItem._isHtmlSeed) {
-        targetItem.expiration_date = pickedDate;
-        openCalItemId = null;
-        renderAdminReliefInventory();
-        return;
-      }
-
-      const res = await fetch(`/api/inventory/${itemId}/expiration`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expiration_date: pickedDate })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        alert(err.error || "Could not update expiration date.");
-        return;
-      }
-      openCalItemId = null;
-      await refreshDashboard();
+      saveExpirationDate(openItemId, pickBtn.dataset.pickDate);
+      return;
     }
-  });
 
-  document.addEventListener("click", (e) => {
-    if (openCalItemId !== null && !e.target.closest(".exp-dropdown-wrap")) {
-      openCalItemId = null;
+    const clearBtn = e.target.closest("[data-clear-exp]");
+    if (clearBtn) {
+      e.stopPropagation();
+      saveExpirationDate(Number(clearBtn.dataset.clearExp), "");
+      return;
+    }
+
+    if (!e.target.closest(".exp-dropdown-wrap") && openItemId !== null) {
+      openItemId = null;
       renderAdminReliefInventory();
     }
   });
 
-  function compare(type, a, b, dir) {
-    const empty = (v) => v === null || v === undefined || v === "";
-    if (empty(a) && empty(b)) return 0;
-    if (empty(a)) return 1;
-    if (empty(b)) return -1;
-    let r;
-    if (type === "num") r = Number(a) - Number(b);
-    else if (type === "date") r = Date.parse(a) - Date.parse(b);
-    else r = String(a).localeCompare(String(b), undefined, { sensitivity: "base" });
-    return dir === "asc" ? r : -r;
-  }
+  const sortSel = document.getElementById("adminInvSort");
+  if (sortSel) sortSel.addEventListener("change", renderAdminReliefInventory);
 
-  function rowsForTab() {
-    const q = $("invSearch").value.trim().toLowerCase();
-    if (tab === "stock") {
-      return dashboardData.inventory.filter((i) => `${i.item_name} ${i.category}`.toLowerCase().includes(q));
-    }
-    const typeFilter = $("invTypeFilter").value;
-    return dashboardData.transactions
-      .map((t) => ({
-        ...t,
-        move: t.tx_type === "IN" ? "Received" : "Released",
-        party: t.tx_type === "IN" && t.institution_name ? `${t.institution_name} \u2014 ${t.source_or_recipient}` : t.source_or_recipient
-      }))
-      .filter((t) => (!typeFilter || t.tx_type === typeFilter) &&
-        `${t.item_name} ${t.party} ${t.recorded_by_name} ${t.move}`.toLowerCase().includes(q));
-  }
-
-  function ensureCollegeSortControl() {
-    const searchEl = $("invSearch");
-    if (!searchEl || !searchEl.parentElement) return null;
-    let sel = $("colInvSort");
-    if (!sel) {
-      const wrap = document.createElement("div");
-      wrap.id = "colInvSortWrap";
-      wrap.style.cssText = "display:inline-flex; align-items:center; gap:0.45rem; flex-wrap:wrap;";
-      wrap.innerHTML = `
-        <label for="colInvSort" class="text-sm text-muted" style="margin:0; font-weight:600;">Sort by:</label>
-        <select id="colInvSort" style="padding:0.4rem 0.65rem; border:1px solid var(--border, #cbd5e1); border-radius:6px; font-size:0.875rem; background:#fff;">
-          <option value="listed_desc">Newest Listed First</option>
-          <option value="listed_asc">Oldest Listed First</option>
-          <option value="name">Item Name (A–Z)</option>
-          <option value="arrival_desc">Latest Arrival Date</option>
-          <option value="exp_asc">Earliest Expiration Date</option>
-          <option value="stock_asc">Lowest Stock First</option>
-          <option value="column">Table Column Header</option>
-        </select>
-      `;
-      searchEl.insertAdjacentElement("afterend", wrap);
-      sel = $("colInvSort");
-      sel.addEventListener("change", () => renderCollegeInventory());
-    }
-    const wrap = $("colInvSortWrap");
-    if (wrap) wrap.classList.toggle("hidden", tab !== "stock");
-    return sel;
-  }
-
-  function sortCollegeStockRows(list) {
-    const sel = ensureCollegeSortControl();
-    const mode = sel ? sel.value : "listed_desc";
-    if (mode === "column") {
-      const st = sortState.stock;
-      const colDef = COLS.stock.find((c) => c.key === st.key);
-      return list.slice().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
-    }
-    const last = (a, b, av, bv, dir) => (!av && !bv ? 0 : !av ? 1 : !bv ? -1 : dir * (av < bv ? -1 : av > bv ? 1 : 0));
-    const byId = (a, b) => (b.item_id || 0) - (a.item_id || 0);
-    const cmp = {
-      listed_desc: (a, b) => listedTs(b) - listedTs(a) || byId(a, b),
-      listed_asc: (a, b) => listedTs(a) - listedTs(b) || -byId(a, b),
-      name: (a, b) => String(a.item_name).localeCompare(String(b.item_name), undefined, { sensitivity: "base" }),
-      arrival_desc: (a, b) => last(a, b, getArrivedYMD(a), getArrivedYMD(b), -1) || listedTs(b) - listedTs(a),
-      exp_asc: (a, b) => last(a, b, a.expiration_date, b.expiration_date, 1),
-      stock_asc: (a, b) => Number(a.quantity_on_hand) - Number(b.quantity_on_hand)
-    }[mode];
-    return list.slice().sort(cmp);
-  }
-
-  function renderCollegeInventory() {
-    renderExpiryAlertBox("invExpiryAlert", tab === "stock");
-    ensureCollegeSortControl();
-    const cols = COLS[tab], st = sortState[tab];
-    const colDef = cols.find((c) => c.key === st.key);
-    const baseRows = rowsForTab();
-    const rows = tab === "stock"
-      ? sortCollegeStockRows(baseRows)
-      : baseRows.sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
-
-    $("invHead").innerHTML = "<tr>" + cols.map((c) => {
-      const active = c.key === st.key;
-      const ind = active ? (st.dir === "asc" ? "\u25B2" : "\u25BC") : "\u2195";
-      const aria = active ? (st.dir === "asc" ? "ascending" : "descending") : "none";
-      return `<th aria-sort="${aria}"><button type="button" class="sort-btn" data-key="${c.key}">${c.label}<span class="sort-ind" aria-hidden="true">${ind}</span></button></th>`;
-    }).join("") + "</tr>";
-
-    const total = tab === "stock" ? dashboardData.inventory.length : dashboardData.transactions.length;
-    if (tab === "stock") {
-      const todayCount = dashboardData.inventory.filter((i) => listedIso(i) && phtDay(listedIso(i)) === phtToday()).length;
-      $("invCount").textContent = `Showing ${rows.length} of ${total} · ${todayCount} listed today`;
-    } else {
-      $("invCount").textContent = `Showing ${rows.length} of ${total}`;
-    }
-    $("invTypeFilter").classList.toggle("hidden", tab !== "log");
-    $("invNote").textContent = tab === "stock"
-      ? "Stock on hand with expiration dates (set by CSU NSRC Central Admin) and dates received/released."
-      : "Every receipt and release recorded under the selected event. Click a column heading to sort.";
-
-    if (rows.length === 0) {
-      $("invBody").innerHTML = `<tr><td colspan="${cols.length}" class="text-muted">${tab === "stock" ? "No relief items recorded yet." : "No received or released goods recorded for this event yet."}</td></tr>`;
-      return;
-    }
-
-    $("invBody").innerHTML = rows.map((r) => {
-      if (tab === "stock") {
-        const low = r.quantity_on_hand <= r.reorder_threshold;
-        const exp = getExpiryStatus(r.expiration_date, "Not Set");
-        const pillClass = exp.state === "expired" ? "is-expired" : exp.state === "expiring" ? "is-expiring" : "";
-        const warnBadge = exp.state === "expired"
-          ? `<span class="badge badge-expired">Expired</span>`
-          : exp.state === "expiring"
-            ? `<span class="badge badge-expiring">${exp.days === 0 ? "Expires today" : `Expires in ${exp.days}d`}</span>`
-            : "";
-
-        return `<tr>
-          <td><strong>${esc(r.item_name)}</strong></td>
-          <td>${esc(r.category)}</td>
-          <td><strong>${r.quantity_on_hand}</strong> ${esc(r.unit)} ${low ? '<span class="badge badge-low">Low Stock</span>' : ""}</td>
-          <td>
-            <span class="exp-readonly ${pillClass}">${esc(exp.label)}</span>
-            ${warnBadge}
-          </td>
-          <td>${r.total_received ?? 0} ${esc(r.unit)}</td>
-          <td>${r.total_released ?? 0} ${esc(r.unit)}</td>
-          <td>${fmtDate(r.last_received_at)}</td>
-          <td>${fmtDate(r.last_released_at)}</td>
-        </tr>`;
-      }
-      const isIn = r.tx_type === "IN";
-      return `<tr>
-        <td>${fmtDate(r.logged_at)}</td>
-        <td><span class="badge ${isIn ? "badge-active" : "badge-Submitted"}">${r.move}</span></td>
-        <td><strong>${esc(r.item_name)}</strong></td>
-        <td>${isIn ? "+" : "-"}${r.quantity} ${esc(r.unit)}</td>
-        <td>${esc(r.party)}</td>
-        <td>${esc(r.recorded_by_name)}</td>
-      </tr>`;
-    }).join("");
-  }
-
-  $("invHead").addEventListener("click", (e) => {
-    const btn = e.target.closest(".sort-btn");
-    if (!btn) return;
-    const st = sortState[tab], key = btn.dataset.key;
-    if (st.key === key) st.dir = st.dir === "asc" ? "desc" : "asc";
-    else { st.key = key; st.dir = COLS[tab].find((c) => c.key === key).type === "text" ? "asc" : "desc"; }
-    if (tab === "stock" && $("colInvSort")) {
-      $("colInvSort").value = "column";
-    }
-    renderCollegeInventory();
-  });
-
-  document.querySelectorAll("[data-invtab]").forEach((b) => b.addEventListener("click", () => {
-    tab = b.dataset.invtab;
-    document.querySelectorAll("[data-invtab]").forEach((x) => {
-      x.classList.toggle("active", x === b);
-      x.setAttribute("aria-selected", x === b ? "true" : "false");
-    });
-    renderCollegeInventory();
-  }));
-  $("invSearch").addEventListener("input", renderCollegeInventory);
-  $("invTypeFilter").addEventListener("change", renderCollegeInventory);
-  window.renderCollegeInventory = renderCollegeInventory;
   window.renderAdminReliefInventory = renderAdminReliefInventory;
 })();
 
 
-// --- Incident Summary Report (view, print, Save as PDF, download CSV) ---
-(function setupSummaryReport() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const fmt = (v) => (v ? formatPhtTimestamp(v) : "\u2014");
-  const isAdmin = () => currentUser && currentUser.role === "CSU_NSRC_ADMIN";
-  let lastReport = null;
+// --- All Incidents Summary (print / Save as PDF) ---
+(function setupIncidentSummary() {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function buildReportHtml(d) {
-    const inc = d.incident;
-    const scope = isAdmin() ? "All 7 CSU Colleges" : `${currentUser.college_code} \u2014 ${currentUser.college_name}`;
-    const byStatus = (s) => d.students.filter((r) => r.current_status === s).length;
-    const totalIn = d.transactions.filter((t) => t.tx_type === "IN").reduce((a, b) => a + b.quantity, 0);
-    const totalOut = d.transactions.filter((t) => t.tx_type === "OUT").reduce((a, b) => a + b.quantity, 0);
+  let summaryIncidentId = null;
+  let summaryData = null;
 
-    const kpis = [
-      ["Affected Students", d.students.length],
-      ["Action in Progress", byStatus("Received / Verified") + byStatus("Action in Progress")],
-      ["Assisted / Sheltered", byStatus("Assisted / Sheltered")],
-      ["Resolved", byStatus("Resolved")],
-      ["Relief Units Released", totalOut]
-    ].map(([l, v]) => `<div class="rpt-kpi"><b>${v}</b><span>${esc(l)}</span></div>`).join("");
+  function pickId() {
+    if (summaryIncidentId && allIncidents.some((i) => i.incident_id === summaryIncidentId)) return summaryIncidentId;
+    return activeIncidentId || (allIncidents[0] && allIncidents[0].incident_id) || null;
+  }
 
-    const collegeSection = isAdmin() ? `<h2>Breakdown by College</h2><table>
-      <thead><tr><th>College</th><th>Affected</th><th>Submitted</th><th>In Progress</th><th>Sheltered</th><th>Resolved</th></tr></thead>
-      <tbody>${d.college_stats.map((c) => `<tr><td><strong>${esc(c.college_code)}</strong> \u2014 ${esc(c.college_name)}</td><td>${c.total_affected}</td><td>${c.submitted}</td><td>${c.in_progress}</td><td>${c.sheltered}</td><td>${c.resolved}</td></tr>`).join("")}</tbody>
-    </table>` : "";
+  function render() {
+    const hosts = document.querySelectorAll("[data-incident-summary]");
+    if (!hosts.length) return;
+    summaryIncidentId = pickId();
 
-    const studentRows = d.students.length
-      ? d.students.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.college_code)}</td><td>${esc(s.student_id)}</td><td>${esc(s.full_name)}</td><td>${esc(s.program)}</td><td>${esc(s.address)}${s.boarding_house ? " (" + esc(s.boarding_house) + ")" : ""}</td><td>${esc(s.impact_type)}</td><td>${esc(s.current_status)}</td><td>${esc(s.center_name || "\u2014")}</td></tr>`).join("")
-      : `<tr><td colspan="9" class="rpt-empty">No affected student records for this incident.</td></tr>`;
+    const options = allIncidents.length
+      ? allIncidents.map((i) => `<option value="${i.incident_id}"${i.incident_id === summaryIncidentId ? " selected" : ""}>${esc(i.title)} (${esc(i.hazard_type)}) — ${esc(i.status)}</option>`).join("")
+      : '<option value="">No incident recorded yet</option>';
 
-    const centerRows = d.evacuation_centers.length
-      ? d.evacuation_centers.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.location)}</td><td>${c.current_occupancy} / ${c.max_capacity}</td><td>${esc(c.status)}</td></tr>`).join("")
-      : `<tr><td colspan="4" class="rpt-empty">No evacuation centers recorded.</td></tr>`;
+    const bar = `<div class="header-actions" style="margin-bottom:0.85rem">
+      <select data-sum-select aria-label="Incident to summarize" style="min-width:260px">${options}</select>
+      <button type="button" class="btn btn-primary" data-sum-action="print"${summaryIncidentId ? "" : " disabled"}>Print / Save as PDF</button>
+      <button type="button" class="btn btn-outline" data-sum-action="csv"${summaryIncidentId ? "" : " disabled"}>Download CSV</button>
+    </div>`;
 
-    const txRows = d.transactions.length
-      ? d.transactions.map((t) => `<tr><td>${fmt(t.logged_at)}</td><td>${t.tx_type === "IN" ? "Received (IN)" : "Released (OUT)"}</td><td>${esc(t.item_name)}</td><td>${t.tx_type === "IN" ? "+" : "-"}${t.quantity} ${esc(t.unit)}</td><td>${esc(t.tx_type === "IN" && t.institution_name ? t.institution_name + " \u2014 " + t.source_or_recipient : t.source_or_recipient)}</td><td>${esc(t.recorded_by_name)}</td></tr>`).join("")
-      : `<tr><td colspan="6" class="rpt-empty">No relief goods movements recorded for this incident.</td></tr>`;
+    let body = '<p class="text-sm text-muted">Record an incident first to see its summary.</p>';
+    if (summaryData && summaryData.incident) {
+      const inc = summaryData.incident;
+      const d = summaryData.data;
+      const students = d.students || [];
+      const inTx = (d.transactions || []).filter((t) => t.tx_type === "IN");
+      const outTx = (d.transactions || []).filter((t) => t.tx_type === "OUT");
+      const resolved = students.filter((s) => s.current_status === "Resolved").length;
+      const sheltered = students.filter((s) => s.assigned_center_id).length;
+      const dbReleased = outTx.reduce((a, b) => a + (b.quantity || 0), 0);
+      const seedReleased = students.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
+      const released = dbReleased + seedReleased;
+      const requested = students.filter((s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None")).length;
+      const byCollege = {};
+      students.forEach((s) => (byCollege[s.college_code] = (byCollege[s.college_code] || 0) + 1));
+      const collegeText = Object.keys(byCollege).length
+        ? Object.entries(byCollege).map(([c, n]) => `${c} (${n})`).join(", ")
+        : "None recorded";
 
-    return `
-      <div class="rpt-head">
-        <h1>CARAGA STATE UNIVERSITY &mdash; NSRC</h1>
-        <p class="rpt-sub">National Service Reserve Corps &middot; Incident Summary Report</p>
+      body = `<div class="summary-box">
+        <strong>${esc(inc.title)}</strong> &middot; ${esc(inc.hazard_type)} &middot; <span class="badge ${inc.status === "Active" ? "badge-active" : "badge-closed"}">${esc(inc.status)}</span>
+        <div class="text-sm text-muted" style="margin-top:0.25rem">
+          ${inc.incident_date ? `Date: ${esc(inc.incident_date)} &middot; ` : ""}<strong>${students.length}</strong> affected &middot; <strong>${sheltered}</strong> sheltered &middot; <strong>${resolved}</strong> resolved &middot; Relief released/requested: <strong>${released} / ${requested}</strong> &middot; Donations logged: <strong>${inTx.length}</strong>
+        </div>
+        <div class="text-sm" style="margin-top:0.35rem"><strong>By college:</strong> ${esc(collegeText)}</div>
+      </div>`;
+    }
+
+    hosts.forEach((h) => (h.innerHTML = bar + body));
+  }
+
+  async function refresh() {
+    const id = pickId();
+    if (!id) {
+      summaryData = null;
+      return render();
+    }
+    const res = await fetch(`/api/dashboard/${id}`);
+    if (res.ok) {
+      const fetched = await res.json();
+      const dbStudents = fetched.students || [];
+      const dbStudentIds = new Set(dbStudents.map((s) => String(s.student_id).toUpperCase()));
+      let seedForEvent = getHtmlSeedStudentsForIncident(id);
+      if (currentUser && currentUser.role !== "CSU_NSRC_ADMIN" && currentUser.college_code) {
+        seedForEvent = seedForEvent.filter((s) => s.college_code === currentUser.college_code);
+      }
+      const extraSeedStudents = seedForEvent.filter((s) => !dbStudentIds.has(String(s.student_id).toUpperCase()));
+      fetched.students = [...dbStudents, ...extraSeedStudents];
+
+      summaryData = { incident: allIncidents.find((i) => i.incident_id === id), data: fetched };
+    }
+    render();
+  }
+
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest("[data-sum-select]");
+    if (!sel) return;
+    summaryIncidentId = Number(sel.value) || null;
+    refresh();
+  });
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-sum-action]");
+    if (!btn || !summaryIncidentId) return;
+    if (btn.dataset.sumAction === "csv") exportAftermathReport(summaryIncidentId);
+    else if (window.openReportModal) window.openReportModal(summaryIncidentId);
+  });
+
+  window.refreshIncidentSummary = refresh;
+})();
+
+
+// --- Printable Summary Report (preview + Print / Save as PDF) ---
+(function setupReport() {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const today = () => new Date().toLocaleDateString("en-US", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  });
+
+  const tbl = (headers, rows, empty) =>
+    rows.length
+      ? `<table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows
+          .map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`)
+          .join("")}</tbody></table>`
+      : `<p class="rpt-empty">${esc(empty)}</p>`;
+
+  function buildReportHtml(inc, d) {
+    const isAdmin = currentUser.role === "CSU_NSRC_ADMIN";
+    const scope = isAdmin ? "University-Wide (All 7 Colleges)" : `${currentUser.college_code} — ${currentUser.college_name}`;
+    const students = d.students || [];
+    const inTx = (d.transactions || []).filter((t) => t.tx_type === "IN");
+    const outTx = (d.transactions || []).filter((t) => t.tx_type === "OUT");
+    const resolved = students.filter((s) => s.current_status === "Resolved").length;
+    const sheltered = students.filter((s) => s.assigned_center_id).length;
+    const dbReleased = outTx.reduce((a, b) => a + (b.quantity || 0), 0);
+    const seedReleased = students.filter((s) => s._isHtmlSeed && s.relief_status === "Released").length;
+    const released = dbReleased + seedReleased;
+    const requested = students.filter((s) => s.impact_type === "Needs Relief" || (s.relief_status && s.relief_status !== "None")).length;
+
+    const kpis = isAdmin
+      ? [
+          ["Students Affected", students.length],
+          ["Sheltered", sheltered],
+          ["Resolved", resolved],
+          ["Relief Released / Req.", `${released} / ${requested}`],
+          ["Donations Logged", inTx.length]
+        ]
+      : [
+          ["Students Affected", students.length],
+          ["Evacuation", sheltered],
+          ["Resolved", resolved],
+          ["Relief Released / Req.", `${released} / ${requested}`],
+          ["Evacuation Centers", (d.evacuation_centers || []).length]
+        ];
+
+    const collegeBlock = isAdmin
+      ? `<h2>1. Summary by College</h2>` +
+        tbl(
+          ["College", "College Name", "Affected", "Pending", "In Progress", "Sheltered", "Resolved"],
+          (d.college_stats || []).map((c) => [c.college_code, c.college_name, c.total_affected, c.submitted, c.in_progress, c.sheltered, c.resolved]),
+          "No college data."
+        )
+      : "";
+
+    let sec = isAdmin ? 2 : 1;
+    const studentBlock =
+      `<h2>${sec++}. Affected Students (${students.length})</h2>` +
+      tbl(
+        isAdmin
+          ? ["College", "Student ID", "Full Name", "Program", "Address", "Boarding House", "Contact", "Impact", "Status", "Shelter"]
+          : ["Student ID", "Full Name", "Program", "Address", "Boarding House", "Contact", "Impact", "Status", "Shelter"],
+        students.map((s) => {
+          const base = [s.student_id, s.full_name, s.program, s.address, s.boarding_house || "—", s.contact_number || "—", s.impact_type, s.current_status, s.center_name || "—"];
+          return isAdmin ? [s.college_code, ...base] : base;
+        }),
+        "No affected students recorded for this incident."
+      );
+
+    const evacBlock =
+      `<h2>${sec++}. Evacuation Centers</h2>` +
+      tbl(
+        ["Center", "Location", "Occupancy", "Status", "Amenities"],
+        (d.evacuation_centers || []).map((c) => [c.name, c.location, `${c.current_occupancy} / ${c.max_capacity}`, c.status, c.amenities || "—"]),
+        "No evacuation centers recorded."
+      );
+
+    const invBlock =
+      `<h2>${sec++}. Relief Goods Stock</h2>` +
+      tbl(
+        ["Relief Item", "Category", "Stock on Hand", "Total Received", "Total Released"],
+        (d.inventory || []).map((i) => [i.item_name, i.category, `${i.quantity_on_hand} ${i.unit}`, `${i.total_received || 0} ${i.unit}`, `${i.total_released || 0} ${i.unit}`]),
+        "No relief items recorded."
+      );
+
+    const txBlock = isAdmin
+      ? `<h2>${sec++}. External Donations Received (${inTx.length})</h2>` +
+        tbl(
+          ["Donor / Partner", "Item", "Quantity", "Reference / Notes", "Recorded By"],
+          inTx.map((t) => [t.institution_name || "Walk-in / Direct", t.item_name, `${t.quantity} ${t.unit}`, t.source_or_recipient, t.recorded_by_name]),
+          "No donations logged for this incident."
+        ) +
+        `<h2>${sec++}. Relief Goods Released (${outTx.length})</h2>` +
+        tbl(
+          ["Item", "Quantity", "Recipient", "Released By"],
+          outTx.map((t) => [t.item_name, `${t.quantity} ${t.unit}`, t.source_or_recipient, t.recorded_by_name]),
+          "No relief releases logged for this incident."
+        )
+      : "";
+
+    const who = `${currentUser.full_name || currentUser.account_username || currentUser.username} (${currentUser.nsrc_unit || currentUser.username})`;
+    return `<div class="rpt-head">
+        <h1>Caraga State University — NSRC Incident Summary Report</h1>
+        <p class="rpt-sub">National Service Reserve Corps &middot; Ampayon, Butuan City</p>
       </div>
       <table class="rpt-meta">
-        <tr><td>Incident</td><td><strong>${esc(inc.title)}</strong> (${esc(inc.hazard_type)}) &mdash; ${esc(inc.status)}</td></tr>
+        <tr><td>Incident / Event</td><td><strong>${esc(inc.title)}</strong> (${esc(inc.hazard_type)}) — ${esc(inc.status)}</td></tr>
         <tr><td>Incident Date</td><td>${esc(inc.incident_date || "Not specified")}</td></tr>
-        <tr><td>Scope</td><td>${esc(scope)}</td></tr>
-        <tr><td>Generated</td><td>${esc(fmt(d.generated_at))} &middot; Prepared by ${esc(currentUser.full_name || currentUser.username)}</td></tr>
+        <tr><td>Report Scope</td><td>${esc(scope)}</td></tr>
+        <tr><td>Prepared By</td><td>${esc(who)} &middot; ${esc(today())}</td></tr>
       </table>
-      <h2>Key Figures</h2>
-      <div class="rpt-kpis">${kpis}</div>
-      ${collegeSection}
-      <h2>Affected Student Records (${d.students.length})</h2>
-      <table>
-        <thead><tr><th>#</th><th>College</th><th>Student ID</th><th>Full Name</th><th>Program</th><th>Address / Boarding House</th><th>Impact</th><th>Status</th><th>Shelter</th></tr></thead>
-        <tbody>${studentRows}</tbody>
-      </table>
-      <h2>Evacuation Centers</h2>
-      <table>
-        <thead><tr><th>Center</th><th>Location</th><th>Occupancy</th><th>Status</th></tr></thead>
-        <tbody>${centerRows}</tbody>
-      </table>
-      <h2>Relief Goods Received &amp; Released (Received: ${totalIn} &middot; Released: ${totalOut})</h2>
-      <table>
-        <thead><tr><th>Date</th><th>Movement</th><th>Relief Item</th><th>Quantity</th><th>Source / Recipient</th><th>Recorded By</th></tr></thead>
-        <tbody>${txRows}</tbody>
-      </table>
+      <h2>Overview</h2>
+      <div class="rpt-kpis">${kpis.map(([l, v]) => `<div class="rpt-kpi"><span>${esc(l)}</span><b>${esc(v)}</b></div>`).join("")}</div>
+      ${collegeBlock}${studentBlock}${evacBlock}${invBlock}${txBlock}
       <div class="rpt-sign">
-        <div>Prepared by: <strong>${esc(currentUser.full_name || currentUser.username)}</strong></div>
-        <div>Noted by: CSU NSRC Coordinator</div>
+        <div>Prepared by: <strong>${esc(currentUser.full_name || currentUser.username)}</strong><br>${esc(currentUser.nsrc_unit || currentUser.username)}</div>
+        <div>Noted by: <strong>CSU NSRC Coordinator</strong><br>Caraga State University</div>
       </div>
       <p class="rpt-foot">Generated from the CSU NSRC Centralized Disaster &amp; Relief Tracking System.</p>`;
   }
 
-  function printReport() {
-    if (!lastReport) return;
-    const css = Array.from(document.styleSheets).map((s) => {
-      try { return Array.from(s.cssRules).map((r) => r.cssText).join("\n"); } catch (_) { return ""; }
-    }).join("\n");
-    const win = window.open("", "_blank", "width=920,height=720");
-    if (!win) { alert("Please allow pop-ups to print or save the report as a PDF."); return; }
-    win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(lastReport.incident.title)} - Summary Report</title><style>${css}
-      body{background:#fff;padding:18px;margin:0} @page{size:A4 portrait;margin:14mm}</style></head><body><div class="rpt">${$("reportPaper").innerHTML}</div></body></html>`);
-    win.document.close();
-    win.focus();
-    setTimeout(() => { win.print(); }, 250);
-  }
-
-  function downloadCsv() {
-    if (!lastReport) return;
-    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = [
-      ["Incident", lastReport.incident.title, "Hazard", lastReport.incident.hazard_type, "Status", lastReport.incident.status, "Date", lastReport.incident.incident_date || ""],
-      [],
-      ["College", "Student ID", "Full Name", "Program", "Address", "Boarding House", "Contact", "Impact", "NSRC Status", "Assigned Shelter"],
-      ...lastReport.students.map((s) => [s.college_code, s.student_id, s.full_name, s.program, s.address, s.boarding_house || "", s.contact_number || "", s.impact_type, s.current_status, s.center_name || ""]),
-      [],
-      ["Date", "Movement", "Relief Item", "Quantity", "Unit", "Source / Recipient", "Recorded By"],
-      ...lastReport.transactions.map((t) => [t.logged_at, t.tx_type, t.item_name, t.quantity, t.unit, t.institution_name ? `${t.institution_name} - ${t.source_or_recipient}` : t.source_or_recipient, t.recorded_by_name])
-    ];
-    const csv = "\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `${lastReport.incident.title.replace(/[^a-z0-9_-]+/gi, "_")}_Summary_Report.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
+  let reportIncidentId = null;
 
   window.openReportModal = async function (incidentId) {
-    const id = incidentId || activeIncidentId;
-    if (!id) { alert("No incident is selected yet."); return; }
-    $("reportPaper").innerHTML = `<p class="text-muted">Preparing report...</p>`;
-    openModal("modalReport");
-    const res = await fetch(`/api/report/${id}`);
-    if (!res.ok) { $("reportPaper").innerHTML = `<p class="error-box">Could not load the report.</p>`; return; }
-    lastReport = await res.json();
-    const seedForInc = getHtmlSeedStudentsForIncident(id);
-    if (seedForInc.length > 0) {
-      const existingIds = new Set((lastReport.students || []).map((s) => String(s.student_id).toUpperCase()));
-      let extra = seedForInc.filter((s) => !existingIds.has(String(s.student_id).toUpperCase()));
-      if (!isAdmin() && currentUser && currentUser.college_code) {
-        extra = extra.filter((s) => s.college_code === currentUser.college_code);
-      }
-      lastReport.students = [...(lastReport.students || []), ...extra];
-      if (Array.isArray(lastReport.college_stats)) {
-        lastReport.college_stats = lastReport.college_stats.map((c) => {
-          const colList = lastReport.students.filter((s) => s.college_code === c.college_code);
-          return {
-            ...c,
-            total_affected: colList.length,
-            submitted: colList.filter((s) => s.current_status === "Submitted").length,
-            in_progress: colList.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
-            sheltered: colList.filter((s) => s.current_status === "Assisted / Sheltered").length,
-            resolved: colList.filter((s) => s.current_status === "Resolved").length
-          };
-        });
-      }
-    }
-    $("reportPaper").innerHTML = buildReportHtml(lastReport);
-  };
-
-  $("reportPrintBtn").addEventListener("click", printReport);
-  $("reportCsvBtn").addEventListener("click", downloadCsv);
-
-  // --- Original Clean All Incidents Summary Table ---
-  window.refreshIncidentSummary = function () {
-    const boxes = document.querySelectorAll("[data-incident-summary]");
-    if (!boxes.length) return;
-    if (!allIncidents || allIncidents.length === 0) {
-      boxes.forEach((b) => (b.innerHTML = `<p class="text-muted text-sm">No incidents recorded yet.</p>`));
+    reportIncidentId = incidentId || activeIncidentId;
+    if (!reportIncidentId) {
+      alert("No incident selected.");
       return;
     }
-
-    const html = `
-      <div class="table-responsive">
-        <table>
-          <thead>
-            <tr>
-              <th>Incident</th>
-              <th>Hazard</th>
-              <th>Date / Period</th>
-              <th>Affected Students</th>
-              <th>Status</th>
-              <th>Summary Report</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${allIncidents.map((inc) => `
-              <tr>
-                <td><strong>${esc(inc.title)}</strong></td>
-                <td>${esc(inc.hazard_type)}</td>
-                <td>${esc(inc.incident_date || "\u2014")}</td>
-                <td><strong>${inc.student_count}</strong></td>
-                <td><span class="badge ${inc.status === "Active" ? "badge-active" : "badge-closed"}">${esc(inc.status)}</span></td>
-                <td><button type="button" class="btn btn-primary btn-sm" onclick="openReportModal(${inc.incident_id})">View / Print / PDF</button></td>
-              </tr>`).join("")}
-          </tbody>
-        </table>
-      </div>`;
-    boxes.forEach((b) => (b.innerHTML = html));
+    const inc = allIncidents.find((i) => i.incident_id === reportIncidentId);
+    if (!inc) return;
+    let d = dashboardData;
+    if (reportIncidentId !== activeIncidentId) {
+      const res = await fetch(`/api/dashboard/${reportIncidentId}`);
+      if (!res.ok) return;
+      d = await res.json();
+    }
+    document.getElementById("reportPaper").innerHTML = buildReportHtml(inc, d);
+    document.getElementById("reportCsvBtn").classList.toggle("hidden", currentUser.role !== "CSU_NSRC_ADMIN");
+    openModal("modalReport");
   };
+
+  document.getElementById("reportPrintBtn").addEventListener("click", () => {
+    const css = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+      .map((l) => `<link rel="stylesheet" href="${l.href}">`)
+      .join("");
+    const title = (allIncidents.find((i) => i.incident_id === reportIncidentId) || {}).title || "Incident";
+    const w = window.open("", "_blank");
+    if (!w) {
+      document.getElementById("reportHint").textContent = "Pop-ups are blocked — allow pop-ups for this site, then click Print / Save as PDF again.";
+      return;
+    }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>CSU NSRC Summary Report - ${title.replace(/</g, "")}</title>${css}
+      <style>body{background:#fff;margin:12mm}@page{size:A4;margin:12mm}</style></head>
+      <body><div class="rpt">${document.getElementById("reportPaper").innerHTML}</div></body></html>`);
+    w.document.close();
+    w.onload = () => {
+      w.focus();
+      w.print();
+    };
+  });
+
+  document.getElementById("reportCsvBtn").addEventListener("click", () => exportAftermathReport(reportIncidentId));
 })();
 
 
-// --- Date-Only Record Filter + PHT Calendar + CSV Export ---
+// --- Date-Only Table-Header Filter + PHT Calendar Picker + CSV Export ---
 (function setupRecordFilter() {
-  const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
   let selectedDate = "";
   let calOpen = false;
-  let viewYear = 2026;
-  let viewMonth = 11; // December 2026 (0-indexed)
+  let calYear = 2026;
+  let calMonth = 11;
 
-  function getActiveDateSet() {
-    const set = new Set();
-    getAllUnifiedRecords().forEach((r) => {
-      if (r.submitted_ymd) set.add(r.submitted_ymd);
-    });
-    return set;
-  }
-
-  function formatSelectedDateLabel(ymd) {
-    if (!ymd) return "All dates &#128197;";
+  function fmtPrettyDay(ymd) {
+    if (!ymd) return "All dates";
     const [y, m, d] = ymd.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
-    return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " &#10005;";
+    if (!y || !m || !d) return ymd;
+    return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   }
 
-  function renderCalendar() {
-    const pop = $("fltCal");
-    if (!pop) return;
-    const activeDates = getActiveDateSet();
-    const firstDow = new Date(viewYear, viewMonth, 1).getDay();
-    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-    const totalCells = Math.ceil((firstDow + daysInMonth) / 7) * 7;
+  function getActiveDateSet(records) {
+    return new Set(records.map((r) => r.submitted_ymd).filter(Boolean));
+  }
 
-    let gridHtml = DOW.map((d) => `<div class="cal-dow">${d}</div>`).join("");
-    for (let i = 0; i < totalCells; i++) {
-      const dt = new Date(viewYear, viewMonth, 1 - firstDow + i);
-      const y = dt.getFullYear();
-      const m = String(dt.getMonth() + 1).padStart(2, "0");
-      const day = String(dt.getDate()).padStart(2, "0");
-      const ymd = `${y}-${m}-${day}`;
-      const isCurrentMonth = dt.getMonth() === viewMonth;
+  function renderCalendar(activeDates) {
+    const cal = document.getElementById("fltCal");
+    if (!cal) return;
+    if (!calOpen) {
+      cal.classList.add("hidden");
+      return;
+    }
+    cal.classList.remove("hidden");
+
+    const firstDow = new Date(calYear, calMonth, 1).getDay();
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const prevMonthDays = new Date(calYear, calMonth, 0).getDate();
+
+    let cells = DOW.map((d) => `<div class="cal-dow">${d}</div>`).join("");
+    for (let i = firstDow - 1; i >= 0; i--) {
+      cells += `<button type="button" class="cal-day muted no-data" disabled>${prevMonthDays - i}</button>`;
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const ymd = `${calYear}-${String(calMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const hasData = activeDates.has(ymd);
-      const isSel = selectedDate === ymd;
-
+      const isSelected = selectedDate === ymd;
       if (hasData) {
-        gridHtml += `<button type="button" class="cal-day has-data ${isCurrentMonth ? "" : "muted"} ${isSel ? "selected" : ""}" data-pick-date="${ymd}" title="Filter records for ${ymd}">${dt.getDate()}</button>`;
+        cells += `<button type="button" class="cal-day has-data${isSelected ? " selected" : ""}" data-cal-day="${ymd}">${day}</button>`;
       } else {
-        gridHtml += `<button type="button" class="cal-day no-data ${isCurrentMonth ? "" : "muted"}" disabled title="No records submitted on ${ymd}">${dt.getDate()}</button>`;
+        cells += `<button type="button" class="cal-day no-data" disabled title="No submissions on this date">${day}</button>`;
       }
     }
 
-    pop.innerHTML = `
+    const total = firstDow + daysInMonth;
+    const rem = total % 7 === 0 ? 0 : 7 - (total % 7);
+    for (let nd = 1; nd <= rem; nd++) {
+      cells += `<button type="button" class="cal-day muted no-data" disabled>${nd}</button>`;
+    }
+
+    cal.innerHTML = `
       <div class="cal-head">
-        <strong>${MONTHS[viewMonth]} ${viewYear}</strong>
+        <strong>${MONTHS[calMonth]} ${calYear}</strong>
         <div class="cal-nav">
-          <button type="button" data-cal-nav="-1" title="Previous month">&lsaquo;</button>
-          <button type="button" data-cal-nav="1" title="Next month">&rsaquo;</button>
+          <button type="button" data-cal-nav="-1" aria-label="Previous month">&lsaquo;</button>
+          <button type="button" data-cal-nav="1" aria-label="Next month">&rsaquo;</button>
         </div>
       </div>
-      <div class="cal-grid">${gridHtml}</div>
+      <div class="cal-grid">${cells}</div>
       <div class="cal-legend">
-        <span><span class="cal-dot cal-dot-green"></span>Has records</span>
-        <span><span class="cal-dot cal-dot-gray"></span>No records</span>
+        <span><i class="cal-dot cal-dot-green"></i>Has submissions</span>
+        <span><i class="cal-dot cal-dot-gray"></i>No records</span>
       </div>
       ${selectedDate ? `<button type="button" class="cal-clear-btn" data-cal-clear="1">Show All Dates</button>` : ""}
     `;
   }
 
-  function getFilteredRecords() {
-    const all = getAllUnifiedRecords();
-    if (!selectedDate) return all;
-    return all.filter((r) => r.submitted_ymd === selectedDate);
+  function updateHeaderUi() {
+    const btn = document.getElementById("fltDateBtn");
+    const lbl = document.getElementById("fltDateLabel");
+    if (!btn || !lbl) return;
+    btn.classList.toggle("has-date", Boolean(selectedDate));
+    btn.setAttribute("aria-expanded", String(calOpen));
+    lbl.innerHTML = selectedDate ? `${esc(fmtPrettyDay(selectedDate))} &#128197;` : `All dates &#128197;`;
   }
 
-  function renderTable() {
-    const body = $("fltBody");
-    const countEl = $("fltCount");
-    const dateBtn = $("fltDateBtn");
-    const dateLabel = $("fltDateLabel");
+  function getFiltered() {
+    const records = getAllUnifiedRecords();
+    const filtered = selectedDate ? records.filter((r) => r.submitted_ymd === selectedDate) : records;
+    return { records, filtered };
+  }
+
+  function render() {
+    const body = document.getElementById("fltBody");
     if (!body) return;
+    const { records, filtered } = getFiltered();
+    const activeDates = getActiveDateSet(records);
 
-    const all = getAllUnifiedRecords();
-    const rows = getFilteredRecords();
+    updateHeaderUi();
+    renderCalendar(activeDates);
 
-    if (dateBtn && dateLabel) {
-      dateBtn.classList.toggle("has-date", Boolean(selectedDate));
-      dateLabel.innerHTML = formatSelectedDateLabel(selectedDate);
-    }
-
-    if (countEl) {
-      countEl.textContent = selectedDate
-        ? `Showing ${rows.length} of ${all.length} records (${selectedDate} PHT)`
-        : `Showing all ${all.length} submitted records`;
-    }
-
-    if (rows.length === 0) {
-      body.innerHTML = `<tr><td colspan="10" class="text-muted">No affected student records found for the selected date.</td></tr>`;
-      return;
-    }
-
-    body.innerHTML = rows.map((r) => {
-      const badgeKey = (r.current_status || "Submitted").split(" ")[0];
-      return `
-        <tr>
-          <td class="nowrap">${esc(formatPhtTimestamp(r.submitted_at))}</td>
-          <td><strong>${esc(r.incident_title)}</strong></td>
-          <td><strong>${esc(r.college_code)}</strong></td>
-          <td><code>${esc(r.student_id)}</code></td>
-          <td><strong>${esc(r.full_name)}</strong></td>
-          <td>${esc(r.program)}</td>
-          <td>${esc(r.address)}${r.boarding_house ? ` <span class="text-muted">(${esc(r.boarding_house)})</span>` : ""}</td>
-          <td>${esc(r.impact_type)}</td>
-          <td>${esc(r.relief_detail || "No relief requested")}</td>
-          <td><span class="badge badge-${badgeKey}">${esc(r.current_status)}</span></td>
-        </tr>`;
-    }).join("");
+    document.getElementById("fltCount").textContent = `Showing ${filtered.length} of ${records.length} student records`;
+    body.innerHTML = filtered.length
+      ? filtered
+          .map((r) => {
+            const badgeKey = r.current_status.split(" ")[0];
+            return `<tr>
+              <td class="nowrap">${esc(formatPhtTimestamp(r.submitted_at))}</td>
+              <td><strong>${esc(r.incident_title)}</strong></td>
+              <td><strong>${esc(r.college_code)}</strong></td>
+              <td><code>${esc(r.student_id)}</code></td>
+              <td><strong>${esc(r.full_name)}</strong></td>
+              <td>${esc(r.program)}</td>
+              <td>${esc(r.address)}</td>
+              <td>${esc(r.impact_type)}</td>
+              <td>${esc(r.relief_detail || r.relief_status || "None")}</td>
+              <td><span class="badge badge-${badgeKey}">${esc(r.current_status)}</span></td>
+            </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="10" class="text-muted">No student records match the selected date.</td></tr>`;
   }
 
-  function downloadFilteredCsv() {
-    const rows = getFilteredRecords();
-    if (rows.length === 0) {
-      alert("No records to download for the current filter.");
-      return;
-    }
-    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const csvRows = [
-      ["Submitted Date & Time (PHT)", "Incident", "College", "Student ID", "Full Name", "Program", "Address", "Boarding House", "Contact", "Impact", "Relief Goods", "NSRC Status", "Assigned Shelter"],
-      ...rows.map((r) => [
-        formatPhtTimestamp(r.submitted_at),
-        r.incident_title,
-        r.college_code,
-        r.student_id,
-        r.full_name,
-        r.program,
-        r.address,
-        r.boarding_house || "",
-        r.contact_number || "",
-        r.impact_type,
-        r.relief_detail || "No relief requested",
-        r.current_status,
-        r.center_name || ""
-      ])
-    ];
-    const csv = "\uFEFF" + csvRows.map((row) => row.map(cell).join(",")).join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const suffix = selectedDate ? selectedDate : "All_Dates";
-    a.download = `CSU_NSRC_Student_Records_${suffix}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-
-  const dateBtn = $("fltDateBtn");
-  const calPop = $("fltCal");
-  const resetBtn = $("fltReset");
-  const csvBtn = $("fltCsv");
-
-  if (dateBtn && calPop) {
-    dateBtn.addEventListener("click", (e) => {
+  document.addEventListener("click", (e) => {
+    const dateBtn = e.target.closest("#fltDateBtn");
+    if (dateBtn) {
       e.stopPropagation();
       calOpen = !calOpen;
-      dateBtn.setAttribute("aria-expanded", calOpen ? "true" : "false");
       if (calOpen) {
-        if (selectedDate) {
-          const [y, m] = selectedDate.split("-").map(Number);
-          viewYear = y;
-          viewMonth = m - 1;
-        }
-        renderCalendar();
+        const ref = selectedDate || getAllUnifiedRecords()[0]?.submitted_ymd || toPhtYmd(new Date().toISOString());
+        const [y, m] = ref.split("-").map(Number);
+        if (y && m) { calYear = y; calMonth = m - 1; }
       }
-      calPop.classList.toggle("hidden", !calOpen);
-    });
+      render();
+      return;
+    }
 
-    calPop.addEventListener("click", (e) => {
+    const nav = e.target.closest("#fltCal [data-cal-nav]");
+    if (nav) {
       e.stopPropagation();
-      const nav = e.target.closest("[data-cal-nav]");
-      if (nav) {
-        const dt = new Date(viewYear, viewMonth + Number(nav.dataset.calNav), 1);
-        viewYear = dt.getFullYear();
-        viewMonth = dt.getMonth();
-        renderCalendar();
-        return;
-      }
-      const pick = e.target.closest("[data-pick-date]");
-      if (pick) {
-        selectedDate = pick.dataset.pickDate;
-        calOpen = false;
-        calPop.classList.add("hidden");
-        dateBtn.setAttribute("aria-expanded", "false");
-        renderTable();
-        return;
-      }
-      const clr = e.target.closest("[data-cal-clear]");
-      if (clr) {
-        selectedDate = "";
-        calOpen = false;
-        calPop.classList.add("hidden");
-        dateBtn.setAttribute("aria-expanded", "false");
-        renderTable();
-      }
-    });
+      calMonth += Number(nav.dataset.calNav);
+      if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+      if (calMonth > 11) { calMonth = 0; calYear += 1; }
+      render();
+      return;
+    }
 
-    document.addEventListener("click", (e) => {
-      if (calOpen && !e.target.closest("#fltDateWrap")) {
-        calOpen = false;
-        calPop.classList.add("hidden");
-        dateBtn.setAttribute("aria-expanded", "false");
-      }
-    });
-  }
+    const dayBtn = e.target.closest("#fltCal [data-cal-day]");
+    if (dayBtn) {
+      e.stopPropagation();
+      selectedDate = dayBtn.dataset.calDay;
+      calOpen = false;
+      render();
+      return;
+    }
 
-  if (resetBtn) {
-    resetBtn.addEventListener("click", () => {
+    const clearBtn = e.target.closest("#fltCal [data-cal-clear]");
+    if (clearBtn) {
+      e.stopPropagation();
       selectedDate = "";
       calOpen = false;
-      if (calPop) calPop.classList.add("hidden");
-      if (dateBtn) dateBtn.setAttribute("aria-expanded", "false");
-      renderTable();
-    });
-  }
+      render();
+      return;
+    }
 
-  if (csvBtn) {
-    csvBtn.addEventListener("click", downloadFilteredCsv);
-  }
+    if (!e.target.closest("#fltDateWrap") && calOpen) {
+      calOpen = false;
+      render();
+    }
+  });
 
-  window.refreshRecordFilter = function () {
-    renderTable();
-    if (calOpen) renderCalendar();
-  };
+  document.getElementById("fltReset").addEventListener("click", () => {
+    selectedDate = "";
+    calOpen = false;
+    render();
+  });
+
+  document.getElementById("fltCsv").addEventListener("click", () => {
+    const { filtered } = getFiltered();
+    const headers = [
+      "Date & Time Submitted (PHT)",
+      "Incident",
+      "College",
+      "Student ID",
+      "Full Name",
+      "Program",
+      "Address",
+      "Boarding House",
+      "Contact",
+      "Impact",
+      "Relief Status",
+      "Relief Goods",
+      "NSRC Status",
+      "Shelter"
+    ];
+    const csvCell = (val) => {
+      const s = String(val ?? "");
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = filtered.map((r) => [
+      formatPhtTimestamp(r.submitted_at),
+      r.incident_title,
+      r.college_code,
+      r.student_id,
+      r.full_name,
+      r.program,
+      r.address,
+      r.boarding_house || "",
+      r.contact_number || "",
+      r.impact_type,
+      r.relief_status || "None",
+      r.relief_detail || "",
+      r.current_status,
+      r.center_name || ""
+    ]);
+    const csv = "\uFEFF" + [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = selectedDate || "all-dates";
+    a.href = url;
+    a.download = `csu-nsrc-filtered-records-${slug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  window.refreshRecordFilter = render;
 })();
 
 
 // --- Ampayon Hazard Radar Map (CSU NSRC Command Theme + OpenStreetMap Tiles) ---
 (function setupAmpayonHazardMap() {
-  const AMPAYON_CENTER = [8.9565, 125.5975];
+  // Centered between CSU Main Campus (west of AH26) and Brgy. Ampayon residential zones (east/north)
+  const AMPAYON_CENTER = [8.9562, 125.5982];
+
+  // Accurate Pinned Coordinates:
+  // - Safe Hubs: INSIDE Caraga State University (CSU) Main Campus
+  // - Calamities (Recent & Past): OUTSIDE CSU Campus (Across Maharlika Hwy / Brgy. Ampayon Puroks)
   const ZONE_COORDS = {
-    "Fire in front CHED": [8.9554, 125.5982],
-    "CSU Incident": [8.9568, 125.5964],
-    "Ampayon Flood": [8.9582, 125.6001]
+    // Outside CSU Campus (Across Maharlika Highway / Brgy. Ampayon)
+    "Fire in front CHED": [8.9537, 125.5988],            // Across AH26 / Maharlika Hwy in front of CHED Caraga (Purok 1–3)
+    "Ampayon Flood": [8.9596, 125.6018],                 // Purok 5–8 Low-Lying & Creekside Residential Zone (Outside CSU)
+    "CSU Incident": [8.9522, 125.5956],                  // Off-Campus Student Boarding Zone, South Ampayon Perimeter
+    "August 2025 Monsoon Surge": [8.9612, 125.5995],     // Northern Brgy. Ampayon / Tiniwisan Boundary
+    "February 2025 Shear Line Flood": [8.9585, 125.6032],// Eastern Brgy. Ampayon Lowland Puroks
+    "October 2024 Ampayon Flash Flood": [8.9574, 125.6009] // Purok 3–5 Off-Campus Drainage & Boarding Zone
   };
+
+  // Safe Evacuation Centers INSIDE CSU Main Campus
+  const CSU_SAFE_HUBS = [
+    {
+      id: "pin-csu-gym",
+      kind: "shelter",
+      badgeText: "Safe Hub",
+      title: "CSU Main Gymnasium",
+      subtitle: "Inside CSU Main Campus (West Sector), Brgy. Ampayon",
+      date: "Open · 24/7 Primary Evacuation Hub",
+      coords: [8.9554, 125.5969],
+      radiusMeters: 0,
+      affectedCount: 0,
+      colleges: "All 7 CSU Colleges",
+      notes: "Primary university evacuation center and NSRC relief distribution staging hub inside CSU."
+    },
+    {
+      id: "pin-csu-library",
+      kind: "shelter",
+      badgeText: "Safe Hub",
+      title: "CSU Library (HERO Learning Commons)",
+      subtitle: "Inside CSU Main Campus (Academic Core), Brgy. Ampayon",
+      date: "Open · Secondary Campus Safe Zone",
+      coords: [8.9562, 125.5961],
+      radiusMeters: 0,
+      affectedCount: 0,
+      colleges: "All 7 CSU Colleges",
+      notes: "Secondary indoor safe zone and student command/charging station inside CSU Main Campus."
+    }
+  ];
+
+  // Fallback coordinates OUTSIDE CSU campus for newly recorded incidents
+  const OFF_CAMPUS_FALLBACK_COORDS = [
+    [8.9544, 125.5997], // Purok 2 East Highway Commercial/Boarding Zone
+    [8.9588, 125.6004], // Purok 5 Ampayon Interior
+    [8.9528, 125.5979], // South Ampayon Highway Junction
+    [8.9604, 125.5986]  // North Ampayon Residential Area
+  ];
 
   let map = null;
   let layerGroup = null;
@@ -2840,86 +2959,136 @@ function exportAftermathReport(incidentId) {
 
     const pins = [];
 
-    // 1. Recent / Active Incident: Fire in front CHED
+    // 1. Recent / Active Incident: Fire in front CHED (Outside CSU, across Maharlika Hwy)
     const chedList = byTitle["Fire in front CHED"] || [];
     pins.push({
       id: "pin-ched-fire",
       kind: "recent",
       badgeText: "Active",
       title: "Fire in front CHED",
-      subtitle: "Purok 1–3, Brgy. Ampayon (Across CHED Caraga)",
+      subtitle: "Purok 1–3, Brgy. Ampayon (Across CHED Caraga, Outside CSU)",
       date: "Dec 9–10, 2026",
       coords: ZONE_COORDS["Fire in front CHED"],
-      radiusMeters: 95,
+      radiusMeters: 85,
       affectedCount: chedList.length,
       colleges: [...new Set(chedList.map((r) => r.college_code))].join(", ") || "CCIS, CEGS, CHASS, COFES",
-      notes: "Active boarding house fire monitoring zone along Maharlika Highway across CHED Caraga."
+      notes: "Active boarding house fire monitoring zone across Maharlika Highway in front of CHED Caraga."
     });
 
-    // 2. Past Incident: CSU Incident
-    const csuList = byTitle["CSU Incident"] || [];
-    pins.push({
-      id: "pin-csu-incident",
-      kind: "past",
-      badgeText: "Past",
-      title: "CSU Incident",
-      subtitle: "Caraga State University Main Campus, KM 7 NH1",
-      date: "Nov 26, 2026",
-      coords: ZONE_COORDS["CSU Incident"],
-      radiusMeters: 110,
-      affectedCount: csuList.length,
-      colleges: [...new Set(csuList.map((r) => r.college_code))].join(", ") || "CEGS, CMNS, CHASS, COFES",
-      notes: "Past campus-vicinity emergency response; all student cases resolved."
-    });
-
-    // 3. Past Incident: Ampayon Flood
+    // 2. Past Incident: Ampayon Flood (Outside CSU, Purok 5–8 Creekside)
     const floodList = byTitle["Ampayon Flood"] || [];
     pins.push({
       id: "pin-ampayon-flood",
       kind: "past",
       badgeText: "Past",
       title: "Ampayon Flood",
-      subtitle: "Purok 5–8 Low-Lying & Creekside Zone, Brgy. Ampayon",
+      subtitle: "Purok 5–8 Low-Lying & Creekside Zone, Brgy. Ampayon (Outside CSU)",
       date: "Jun 14, 2026 & Nov 18, 2025",
       coords: ZONE_COORDS["Ampayon Flood"],
-      radiusMeters: 135,
+      radiusMeters: 120,
       affectedCount: floodList.length,
       colleges: [...new Set(floodList.map((r) => r.college_code))].join(", ") || "CAA, CED, CCIS",
-      notes: "Recurring flood-prone residential & boarding house zone in Brgy. Ampayon."
+      notes: "Recurring off-campus flood-prone residential & boarding house zone in Brgy. Ampayon."
     });
 
-    // 4. Safe Zone / Evacuation Hub: CSU Main Gymnasium
+    // 3. Past Incident: Off-Campus Perimeter Incident (Outside CSU)
+    const csuList = byTitle["CSU Incident"] || [];
     pins.push({
-      id: "pin-csu-gym",
-      kind: "shelter",
-      badgeText: "Safe Hub",
-      title: "CSU Main Gymnasium",
-      subtitle: "Primary University Evacuation & Relief Hub, Ampayon",
-      date: "Open · 24/7 Safe Zone",
-      coords: [8.9547, 125.5966],
-      radiusMeters: 0,
-      affectedCount: 0,
-      colleges: "All 7 CSU Colleges",
-      notes: "Designated evacuation center and NSRC relief distribution staging area."
+      id: "pin-csu-incident",
+      kind: "past",
+      badgeText: "Past",
+      title: "CSU Incident",
+      subtitle: "South Ampayon Off-Campus Boarding Perimeter, KM 7 NH1",
+      date: "Nov 26, 2026",
+      coords: ZONE_COORDS["CSU Incident"],
+      radiusMeters: 90,
+      affectedCount: csuList.length,
+      colleges: [...new Set(csuList.map((r) => r.college_code))].join(", ") || "CEGS, CMNS, CHASS, COFES",
+      notes: "Past off-campus emergency response along South Ampayon boarding houses; all cases resolved."
     });
 
-    // Include any newly recorded incidents created by Admin
+    // 4. Historical Past Incidents from Seeded Records (All Outside CSU)
+    const historicalEvents = [
+      {
+        title: "August 2025 Monsoon Surge",
+        subtitle: "North Brgy. Ampayon – Tiniwisan Boundary (Outside CSU)",
+        date: "Aug 22, 2025",
+        notes: "Monsoon surge affecting off-campus student residences north of CSU."
+      },
+      {
+        title: "February 2025 Shear Line Flood",
+        subtitle: "Purok 6 & East Brgy. Ampayon Lowlands (Outside CSU)",
+        date: "Feb 04, 2025",
+        notes: "Heavy shear-line rainfall flooding off-campus boarding houses."
+      },
+      {
+        title: "October 2024 Ampayon Flash Flood",
+        subtitle: "Purok 3–5 Off-Campus Drainage Sector, Brgy. Ampayon",
+        date: "Oct 15, 2024",
+        notes: "2024 historical flash flood log outside campus gates."
+      }
+    ];
+
+    historicalEvents.forEach((ev, idx) => {
+      const list = byTitle[ev.title] || [];
+      if (list.length > 0) {
+        pins.push({
+          id: `pin-hist-${idx}`,
+          kind: "past",
+          badgeText: "Past",
+          title: ev.title,
+          subtitle: ev.subtitle,
+          date: ev.date,
+          coords: ZONE_COORDS[ev.title],
+          radiusMeters: 95,
+          affectedCount: list.length,
+          colleges: [...new Set(list.map((r) => r.college_code))].join(", "),
+          notes: ev.notes
+        });
+      }
+    });
+
+    // 5. Safe Zones / Evacuation Hubs INSIDE CSU Main Campus (CSU Gym & CSU Library)
+    CSU_SAFE_HUBS.forEach((hub) => pins.push({ ...hub }));
+
+    // Include any dynamically added Evacuation Centers from Admin Panel (pinned inside CSU)
+    (dashboardData.evacuation_centers || []).forEach((c, idx) => {
+      const alreadyExists = pins.some((p) => p.title.toLowerCase() === c.name.trim().toLowerCase());
+      if (!alreadyExists) {
+        pins.push({
+          id: `pin-center-${c.center_id}`,
+          kind: "shelter",
+          badgeText: "Safe Hub",
+          title: c.name,
+          subtitle: `${c.location} (Inside CSU Campus)`,
+          date: `${c.status} · ${c.current_occupancy}/${c.max_capacity} occupancy`,
+          coords: [8.9558 + idx * 0.0004, 125.5965 - idx * 0.0004],
+          radiusMeters: 0,
+          affectedCount: c.current_occupancy || 0,
+          colleges: "All 7 CSU Colleges",
+          notes: c.amenities || "University-designated evacuation center inside CSU."
+        });
+      }
+    });
+
+    // Include any newly recorded incidents created by Admin (placed OUTSIDE CSU campus)
     (allIncidents || []).forEach((inc, idx) => {
       const exists = pins.some((p) => p.title.toLowerCase() === inc.title.trim().toLowerCase());
       if (!exists) {
         const isRecent = inc.status === "Active";
+        const fallback = OFF_CAMPUS_FALLBACK_COORDS[idx % OFF_CAMPUS_FALLBACK_COORDS.length];
         pins.push({
           id: `pin-inc-${inc.incident_id}`,
           kind: isRecent ? "recent" : "past",
           badgeText: isRecent ? "Active" : "Past",
           title: inc.title,
-          subtitle: `${inc.hazard_type} · Brgy. Ampayon / CSU Sector`,
+          subtitle: `${inc.hazard_type} · Off-Campus Brgy. Ampayon Sector`,
           date: inc.incident_date || "Recorded Event",
-          coords: [AMPAYON_CENTER[0] + (idx % 2 === 0 ? 0.0012 : -0.0012), AMPAYON_CENTER[1] + 0.0014],
+          coords: fallback,
           radiusMeters: 90,
           affectedCount: inc.student_count || 0,
           colleges: "CSU NSRC Monitored",
-          notes: `${inc.hazard_type} incident logged in CSU NSRC Tracking System.`
+          notes: `${inc.hazard_type} incident logged outside CSU campus in Brgy. Ampayon.`
         });
       }
     });
@@ -2938,6 +3107,27 @@ function exportAftermathReport(incidentId) {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19
     }).addTo(map);
+
+    // Subtle boundary highlight showing CSU Main Campus Safe Zone perimeter
+    L.polygon(
+      [
+        [8.9583, 125.5944],
+        [8.9583, 125.5977],
+        [8.9539, 125.5977],
+        [8.9539, 125.5944]
+      ],
+      {
+        color: "#14532d",
+        weight: 2,
+        dashArray: "6 6",
+        fillColor: "#22c55e",
+        fillOpacity: 0.06
+      }
+    )
+      .bindTooltip("Caraga State University (CSU) Main Campus — Safe Zone Perimeter", {
+        direction: "top"
+      })
+      .addTo(map);
 
     layerGroup = L.layerGroup().addTo(map);
   }
@@ -3090,5 +3280,5 @@ function exportAftermathReport(incidentId) {
 })();
 
 
-// Boot application
+// Start Session Check on Load
 checkSession();
