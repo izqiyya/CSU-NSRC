@@ -485,6 +485,18 @@
               </div>
             </div>
             <div id="adminInvExpiryAlert" class="error-box hidden" style="margin-bottom: 0.75rem;"></div>
+            <div class="header-actions" style="margin-bottom: 0.75rem; align-items: center; flex-wrap: wrap;">
+              <label for="adminInvSort" class="text-sm" style="margin: 0; font-weight: 600;">Sort by:</label>
+              <select id="adminInvSort" style="width: auto;">
+                <option value="listed_desc">Date &amp; time listed (newest first)</option>
+                <option value="listed_asc">Date &amp; time listed (oldest first)</option>
+                <option value="name">Item name (A to Z)</option>
+                <option value="arrival_desc">Arrival date (newest first)</option>
+                <option value="exp_asc">Expiration date (soonest first)</option>
+                <option value="stock_asc">Stock on hand (lowest first)</option>
+              </select>
+              <span id="adminInvCount" class="text-sm text-muted"></span>
+            </div>
             <div class="table-responsive" style="overflow: visible;">
               <table>
                 <thead>
@@ -495,6 +507,7 @@
                     <th>Alert Threshold</th>
                     <th>Stock On Hand</th>
                     <th>Arrived at NSRC Office</th>
+                    <th>Date &amp; Time Listed</th>
                     <th>Expiration Date (Admin Set)</th>
                   </tr>
                 </thead>
@@ -1456,6 +1469,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=22"></script>
+  <script src="/static/js/app.js?v=23"></script>
 </body>
 </html>

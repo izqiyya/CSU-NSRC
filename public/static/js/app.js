@@ -1974,17 +1974,54 @@ function exportAftermathReport(incidentId) {
       </div>`;
   }
 
+  // ---- sort relief items by when they were listed (newest first by default) ----
+  const phtDay = (iso) => new Date(new Date(iso).getTime() + 8 * 3600000).toISOString().slice(0, 10);
+  const phtToday = () => phtDay(new Date().toISOString());
+  function listedIso(item) { return item.listed_at || item.created_at || null; }
+  function listedTs(item) {
+    const iso = listedIso(item);
+    if (iso) return Date.parse(iso);
+    const a = getArrivedYMD(item);                       // older items without a saved time: use the arrival date
+    return a ? Date.parse(a + "T00:00:00+08:00") : 0;
+  }
+  function listedCell(item, arrivedLabel) {
+    const iso = listedIso(item);
+    if (!iso) return `${esc(arrivedLabel)}<br><span class="text-muted text-sm">time not recorded</span>`;
+    const when = new Date(iso).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const today = phtDay(iso) === phtToday() ? ' <span class="badge badge-active">Listed today</span>' : "";
+    return `${esc(when)}${today}`;
+  }
+  function sortedAdminInventory() {
+    const mode = ($("adminInvSort") || {}).value || "listed_desc";
+    const list = dashboardData.inventory.slice();
+    const last = (a, b, av, bv, dir) => (!av && !bv ? 0 : !av ? 1 : !bv ? -1 : dir * (av < bv ? -1 : av > bv ? 1 : 0));
+    const byId = (a, b) => (b.item_id || 0) - (a.item_id || 0);
+    const cmp = {
+      listed_desc: (a, b) => listedTs(b) - listedTs(a) || byId(a, b),
+      listed_asc: (a, b) => listedTs(a) - listedTs(b) || -byId(a, b),
+      name: (a, b) => String(a.item_name).localeCompare(String(b.item_name), undefined, { sensitivity: "base" }),
+      arrival_desc: (a, b) => last(a, b, getArrivedYMD(a), getArrivedYMD(b), -1) || listedTs(b) - listedTs(a),
+      exp_asc: (a, b) => last(a, b, a.expiration_date, b.expiration_date, 1),
+      stock_asc: (a, b) => Number(a.quantity_on_hand) - Number(b.quantity_on_hand)
+    }[mode];
+    const sorted = list.sort(cmp);
+    const todayCount = list.filter((i) => listedIso(i) && phtDay(listedIso(i)) === phtToday()).length;
+    const counter = $("adminInvCount");
+    if (counter) counter.textContent = `${list.length} item${list.length === 1 ? "" : "s"} \u00b7 ${todayCount} listed today`;
+    return sorted;
+  }
+
   function renderAdminReliefInventory() {
     renderExpiryAlertBox("adminInvExpiryAlert", true);
     const invBody = $("inventoryTableBody");
     if (!invBody) return;
 
     if (dashboardData.inventory.length === 0) {
-      invBody.innerHTML = `<tr><td colspan="7" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
+      invBody.innerHTML = `<tr><td colspan="8" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
       return;
     }
 
-    invBody.innerHTML = dashboardData.inventory.map((item) => {
+    invBody.innerHTML = sortedAdminInventory().map((item) => {
       const low = item.quantity_on_hand <= item.reorder_threshold;
       const arrivedYMD = getArrivedYMD(item);
       const arrivedLabel = formatYMDLabel(arrivedYMD);
@@ -2008,6 +2045,7 @@ function exportAftermathReport(incidentId) {
             ${low ? `<span class="badge badge-low">Low Stock</span>` : ""}
           </td>
           <td><span class="arrived-pill">&#128230; ${esc(arrivedLabel)}</span></td>
+          <td>${listedCell(item, arrivedLabel)}</td>
           <td>
             <div class="exp-dropdown-wrap">
               <button type="button" class="exp-trigger ${trigClass}" data-exp-toggle="${item.item_id}" title="Set expiration date (restricted to on or after ${esc(arrivedLabel)})">
@@ -2020,6 +2058,8 @@ function exportAftermathReport(incidentId) {
         </tr>`;
     }).join("");
   }
+
+  if ($("adminInvSort")) $("adminInvSort").addEventListener("change", renderAdminReliefInventory);
 
   $("inventoryTableBody").addEventListener("click", async (e) => {
     const toggleBtn = e.target.closest("[data-exp-toggle]");

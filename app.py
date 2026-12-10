@@ -759,6 +759,7 @@ def get_dashboard(incident_id):
 
     cur.execute("""
         SELECT i.*,
+               (i.created_at AT TIME ZONE current_setting('TimeZone')) AS listed_at,
                COALESCE(
                    (SELECT MAX(t.logged_at) FROM relief_transactions t
                     WHERE t.item_id = i.item_id AND t.tx_type = 'IN'),
@@ -785,6 +786,8 @@ def get_dashboard(incident_id):
             item["date_arrived"] = item["date_arrived"].isoformat()
         if item.get("created_at"):
             item["created_at"] = item["created_at"].isoformat()
+        if item.get("listed_at") and hasattr(item["listed_at"], "isoformat"):
+            item["listed_at"] = item["listed_at"].isoformat()
         if item.get("last_received_at") and hasattr(item["last_received_at"], "isoformat"):
             item["last_received_at"] = item["last_received_at"].isoformat()
         if item.get("last_released_at") and hasattr(item["last_released_at"], "isoformat"):
