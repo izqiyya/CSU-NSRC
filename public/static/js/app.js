@@ -723,7 +723,10 @@ function renderIncidentsRecordsView() {
     .map(
       (inc) => `
       <tr>
-        <td><strong>${inc.title}</strong></td>
+        <td>
+          <strong>${inc.title}</strong>
+          ${inc.location ? `<div class="text-sm text-muted">&#128205; ${inc.location}</div>` : ""}
+        </td>
         <td>${inc.hazard_type}</td>
         <td>${inc.incident_date || "—"}</td>
         <td><strong>${inc.student_count}</strong></td>
@@ -1430,6 +1433,15 @@ document.getElementById("incidentForm").addEventListener("submit", async (e) => 
   });
   if (res.ok) {
     e.target.reset();
+    const latEl = document.getElementById("incLatitude");
+    const lngEl = document.getElementById("incLongitude");
+    const hintEl = document.getElementById("incCoordsHint");
+    if (latEl) latEl.value = "";
+    if (lngEl) lngEl.value = "";
+    if (hintEl) {
+      hintEl.textContent = "";
+      hintEl.classList.add("hidden");
+    }
     closeModal("modalIncident");
     await loadIncidents();
   }
@@ -2989,6 +3001,7 @@ function exportAftermathReport(incidentId) {
   let layerGroup = null;
   let currentFilter = "all";
   let selectedPinId = null;
+  let isPickingLocation = false;
 
   function buildPins() {
     const records = getAllUnifiedRecords();
@@ -3113,24 +3126,28 @@ function exportAftermathReport(incidentId) {
       }
     });
 
-    // Include any newly recorded incidents created by Admin (placed OUTSIDE CSU campus)
+    // Include any newly recorded incidents created by Admin
     (allIncidents || []).forEach((inc, idx) => {
       const exists = pins.some((p) => p.title.toLowerCase() === inc.title.trim().toLowerCase());
       if (!exists) {
         const isRecent = inc.status === "Active";
-        const fallback = OFF_CAMPUS_FALLBACK_COORDS[idx % OFF_CAMPUS_FALLBACK_COORDS.length];
+        const hasCoords = inc.latitude != null && inc.longitude != null && inc.latitude !== "" && inc.longitude !== "";
+        const coords = hasCoords
+          ? [Number(inc.latitude), Number(inc.longitude)]
+          : OFF_CAMPUS_FALLBACK_COORDS[idx % OFF_CAMPUS_FALLBACK_COORDS.length];
+        const locLabel = (inc.location || "").trim() || "Off-Campus Brgy. Ampayon Sector";
         pins.push({
           id: `pin-inc-${inc.incident_id}`,
           kind: isRecent ? "recent" : "past",
           badgeText: isRecent ? "Active" : "Past",
           title: inc.title,
-          subtitle: `${inc.hazard_type} · Off-Campus Brgy. Ampayon Sector`,
+          subtitle: `${inc.hazard_type} · ${locLabel}`,
           date: inc.incident_date || "Recorded Event",
-          coords: fallback,
+          coords,
           radiusMeters: 90,
           affectedCount: inc.student_count || 0,
           colleges: "CSU NSRC Monitored",
-          notes: `${inc.hazard_type} incident logged outside CSU campus in Brgy. Ampayon.`
+          notes: `${inc.hazard_type} incident logged at ${locLabel}.`
         });
       }
     });
@@ -3172,6 +3189,43 @@ function exportAftermathReport(incidentId) {
       .addTo(map);
 
     layerGroup = L.layerGroup().addTo(map);
+
+    map.on("click", async (e) => {
+      if (!isPickingLocation) return;
+      const lat = Number(e.latlng.lat.toFixed(6));
+      const lng = Number(e.latlng.lng.toFixed(6));
+
+      isPickingLocation = false;
+      document.getElementById("ampayonRadarMap")?.classList.remove("pick-mode-active");
+      document.getElementById("mapPickBanner")?.classList.add("hidden");
+
+      const latEl = document.getElementById("incLatitude");
+      const lngEl = document.getElementById("incLongitude");
+      const locInput = document.getElementById("incLocationInput");
+      const hintEl = document.getElementById("incCoordsHint");
+
+      if (latEl) latEl.value = lat;
+      if (lngEl) lngEl.value = lng;
+
+      if (locInput && !locInput.value.trim()) {
+        locInput.value = `Pinned Zone (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        try {
+          const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+          if (resp.ok) {
+            const geo = await resp.json();
+            const label = geo.name || geo.address?.suburb || geo.address?.road || geo.display_name?.split(",").slice(0, 2).join(",");
+            if (label) locInput.value = `${label}, Brgy. Ampayon`;
+          }
+        } catch (_) {}
+      }
+
+      if (hintEl) {
+        hintEl.textContent = `Pinned coordinates: ${lat}, ${lng}`;
+        hintEl.classList.remove("hidden");
+      }
+
+      openModal("modalIncident");
+    });
   }
 
   function createRadarIcon(kind) {
@@ -3310,6 +3364,25 @@ function exportAftermathReport(incidentId) {
       map.flyTo(AMPAYON_CENTER, 16, { duration: 0.7 });
     }
     renderPinsAndList();
+  };
+
+  window.startPickIncidentLocation = function () {
+    closeModal("modalIncident");
+    if (currentAdminView !== "hazard-map") {
+      switchAdminView("hazard-map");
+    } else {
+      window.renderAmpayonRadarMap();
+    }
+    isPickingLocation = true;
+    document.getElementById("ampayonRadarMap")?.classList.add("pick-mode-active");
+    document.getElementById("mapPickBanner")?.classList.remove("hidden");
+  };
+
+  window.cancelPickIncidentLocation = function () {
+    isPickingLocation = false;
+    document.getElementById("ampayonRadarMap")?.classList.remove("pick-mode-active");
+    document.getElementById("mapPickBanner")?.classList.add("hidden");
+    openModal("modalIncident");
   };
 
   window.renderAmpayonRadarMap = function () {

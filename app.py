@@ -247,6 +247,9 @@ def init_db():
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS date_arrived DATE NULL;",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS inputted_by TEXT NULL;",
+        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS location TEXT DEFAULT '';",
+        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION NULL;",
+        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION NULL;",
     ]
 
     for stmt in schema_statements:
@@ -671,13 +674,25 @@ def handle_incidents():
             db.close()
             return jsonify({"error": "Only CSU NSRC Admin can declare incidents."}), 403
         data = request.json
+        lat_raw = data.get("latitude")
+        lng_raw = data.get("longitude")
+        lat_val = float(lat_raw) if lat_raw not in (None, "") else None
+        lng_val = float(lng_raw) if lng_raw not in (None, "") else None
+
         cur.execute(
             """
-            INSERT INTO incidents (title, hazard_type, incident_date, status)
-            VALUES (%s, %s, %s, 'Active')
+            INSERT INTO incidents (title, hazard_type, location, latitude, longitude, incident_date, status)
+            VALUES (%s, %s, %s, %s, %s, %s, 'Active')
             RETURNING incident_id
             """,
-            (data["title"].strip(), data["hazard_type"], data.get("incident_date", "").strip()),
+            (
+                data["title"].strip(),
+                data["hazard_type"],
+                (data.get("location") or "").strip(),
+                lat_val,
+                lng_val,
+                (data.get("incident_date") or "").strip(),
+            ),
         )
         new_id = cur.fetchone()["incident_id"]
         db.commit()

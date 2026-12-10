@@ -530,6 +530,12 @@
                 <div id="mapPlaceList" class="map-place-list"></div>
               </div>
 
+              <!-- Interactive Map Pick Mode Banner -->
+              <div id="mapPickBanner" class="map-pick-banner hidden">
+                <span>&#128205; Click anywhere on the Ampayon / CSU map to pin the incident location</span>
+                <button type="button" class="btn btn-sm btn-nsrc-ghost" onclick="cancelPickIncidentLocation()">Cancel</button>
+              </div>
+
               <!-- Interactive OpenStreetMap Canvas -->
               <div id="ampayonRadarMap" class="ampayon-map-canvas"></div>
 
@@ -1515,6 +1521,30 @@
           <option value="Earthquake">Earthquake</option>
           <option value="Other">Other</option>
         </select>
+
+
+        <label>Location / Landmark *</label>
+        <div class="location-input-row">
+          <div class="location-input-wrap">
+            <input type="text" id="incLocationInput" name="location" placeholder="Enter Location, Purok, or Landmark" required />
+            <span class="location-pin-glyph" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <circle cx="12" cy="12" r="2.5"></circle>
+              </svg>
+            </span>
+          </div>
+          <button type="button" class="btn-pick-map" onclick="startPickIncidentLocation()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="2.5"></circle>
+            </svg>
+            Pick on Map
+          </button>
+        </div>
+        <input type="hidden" id="incLatitude" name="latitude" />
+        <input type="hidden" id="incLongitude" name="longitude" />
+        <small id="incCoordsHint" class="text-muted text-sm hidden" style="display:block; margin-top:0.3rem; color:#15803d; font-weight:600;"></small>
 
 
         <label>Incident Date / Period (Optional)</label>

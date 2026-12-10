@@ -1275,3 +1275,88 @@ th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { colo
   .map-floating-panel { width: calc(100% - 28px); }
   .map-place-list { max-height: 180px; }
 }
+
+
+/* ---------- Incident Modal: Location / Landmark + Pick on Map ---------- */
+.location-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.55rem;
+}
+.location-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.location-input-wrap input {
+  padding-right: 2.25rem;
+}
+.location-pin-glyph {
+  position: absolute;
+  right: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+.btn-pick-map {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  padding: 0 0.9rem;
+  background: #ffffff;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.btn-pick-map:hover {
+  border-color: var(--csu-green);
+  background: #f0fdf4;
+  color: var(--csu-green-dark);
+}
+.btn-pick-map:focus-visible {
+  outline: none;
+  border-color: var(--csu-green);
+  box-shadow: var(--ring);
+}
+
+/* Map Pick Mode Banner & Crosshair Cursor */
+.map-pick-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: rgba(5, 46, 22, 0.96);
+  color: #fef08a;
+  border: 1.5px solid var(--csu-gold);
+  border-radius: 999px;
+  padding: 0.45rem 0.65rem 0.45rem 1rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+}
+.ampayon-map-canvas.pick-mode-active {
+  cursor: crosshair !important;
+}
+@media (max-width: 520px) {
+  .location-input-row {
+    flex-direction: column;
+  }
+  .btn-pick-map {
+    padding: 0.55rem 0.9rem;
+  }
+}
