@@ -145,11 +145,7 @@ def init_db():
             title TEXT NOT NULL,
             hazard_type TEXT NOT NULL,
             incident_date TEXT,
-            status TEXT DEFAULT 'Active' CHECK(status IN ('Active', 'Closed')),
-            location_label TEXT,
-            latitude DOUBLE PRECISION,
-            longitude DOUBLE PRECISION,
-            radius_meters INTEGER DEFAULT 90
+            status TEXT DEFAULT 'Active' CHECK(status IN ('Active', 'Closed'))
         );
         """,
         """
@@ -251,10 +247,6 @@ def init_db():
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS date_arrived DATE NULL;",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS inputted_by TEXT NULL;",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS location_label TEXT;",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS radius_meters INTEGER DEFAULT 90;",
     ]
 
     for stmt in schema_statements:
@@ -360,10 +352,10 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 @app.route("/api/login", methods=["POST"])
 def login():
     data = request.json or {}
-    office = (data.get("username") or "").strip().upper()
-    account = (data.get("account_username") or "").strip()
+    office = (data.get("username") or "").strip().upper()          # office/college dropdown
+    account = (data.get("account_username") or "").strip()         # personal username
     password = data.get("password") or ""
-    lookup = (account or office).upper()
+    lookup = (account or office).upper()                           # old clients send only the office
 
     db = get_db()
     cur = db.cursor()
@@ -380,6 +372,7 @@ def login():
     if not user or not check_password_hash(user["password_hash"], password):
         return bad
 
+    # The chosen office must match the account's own office
     expected_office = "CSU-NSRC" if user["role"] == "CSU_NSRC_ADMIN" else (user.get("account_handle") or "")
     if office != expected_office.upper():
         return bad
@@ -420,6 +413,7 @@ def register():
 
     is_admin = entity == "CSU-NSRC"
     if is_admin:
+        # CSU-NSRC accounts (ERT and Student Engagement and Linkages Office) need the access code.
         if unit not in NSRC_UNITS:
             return jsonify({"error": "Select your office within CSU-NSRC."}), 400
         if not NSRC_ADMIN_CODE:
@@ -590,7 +584,7 @@ def get_messages():
         except ValueError:
             return jsonify({"error": "Choose a conversation."}), 400
     else:
-        thread_id = me
+        thread_id = me  # college accounts can only ever open their own thread
 
     db = get_db()
     cur = db.cursor()
@@ -676,49 +670,19 @@ def handle_incidents():
         if session.get("role") != "CSU_NSRC_ADMIN":
             db.close()
             return jsonify({"error": "Only CSU NSRC Admin can declare incidents."}), 403
-        data = request.json or {}
-        status = data.get("status", "Active")
-        if status not in ("Active", "Closed"):
-            status = "Active"
-
-        lat_raw = data.get("latitude")
-        lng_raw = data.get("longitude")
-        try:
-            lat = float(lat_raw) if lat_raw not in (None, "") else None
-            lng = float(lng_raw) if lng_raw not in (None, "") else None
-        except (TypeError, ValueError):
-            db.close()
-            return jsonify({"error": "Invalid map coordinates."}), 400
-
-        try:
-            radius_m = int(data.get("radius_meters") or 90)
-        except (TypeError, ValueError):
-            radius_m = 90
-
+        data = request.json
         cur.execute(
             """
-            INSERT INTO incidents (
-                title, hazard_type, incident_date, status,
-                location_label, latitude, longitude, radius_meters
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO incidents (title, hazard_type, incident_date, status)
+            VALUES (%s, %s, %s, 'Active')
             RETURNING incident_id
             """,
-            (
-                data["title"].strip(),
-                data["hazard_type"],
-                (data.get("incident_date") or "").strip(),
-                status,
-                (data.get("location_label") or "").strip() or None,
-                lat,
-                lng,
-                max(20, min(1000, radius_m)),
-            ),
+            (data["title"].strip(), data["hazard_type"], data.get("incident_date", "").strip()),
         )
         new_id = cur.fetchone()["incident_id"]
         db.commit()
         db.close()
-        return jsonify({"message": "Incident pinned and recorded.", "incident_id": new_id}), 201
+        return jsonify({"message": "Incident recorded.", "incident_id": new_id}), 201
 
     cur.execute("""
         SELECT i.*, COUNT(s.record_id) AS student_count
@@ -1166,6 +1130,7 @@ def add_inventory_item():
     item_id = inserted["item_id"]
     created_at_iso = inserted["created_at"].isoformat() if inserted.get("created_at") else None
 
+    # If initial stock on hand > 0 and an active incident exists, also log an initial IN transaction
     if initial_qty > 0 and incident_id:
         cur.execute("""
             INSERT INTO relief_transactions
