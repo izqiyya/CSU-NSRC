@@ -1,1525 +1,537 @@
-<!DOCTYPE html> 
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CSU NSRC — Centralized Disaster &amp; Relief Tracking System</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <link rel="stylesheet" href="/static/css/styles.css?v=24" />
-  <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- jsPDF & AutoTable for automatic PDF report generation -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-  <style>
-    /* Year / Month History Dropdown Calendar Styling */
-    .history-cal-wrap {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-    }
-    .history-cal-trigger {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-      padding: 0.42rem 0.78rem;
-      font-size: 0.84rem;
-      font-weight: 600;
-      color: #14532d;
-      background: #f0fdf4;
-      border: 1px solid #86efac;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    .history-cal-trigger:hover {
-      background: #dcfce7;
-      border-color: #4ade80;
-    }
-    .history-cal-popover {
-      position: absolute;
-      right: 0;
-      top: calc(100% + 6px);
-      width: 280px;
-      background: #ffffff;
-      border: 1px solid #d1d5db;
-      border-radius: 10px;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
-      padding: 0.85rem;
-      z-index: 60;
-    }
-    .history-cal-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 0.65rem;
-      padding-bottom: 0.5rem;
-      border-bottom: 1px solid #f3f4f6;
-    }
-    .history-cal-nav-btn {
-      background: #f3f4f6;
-      border: 1px solid #e5e7eb;
-      color: #1f2937;
-      border-radius: 6px;
-      width: 28px;
-      height: 28px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .history-cal-nav-btn:hover {
-      background: #e5e7eb;
-    }
-    .history-cal-year-select {
-      font-weight: 700;
-      font-size: 0.92rem;
-      color: #14532d;
-      border: 1px solid #d1d5db;
-      border-radius: 6px;
-      padding: 0.2rem 0.5rem;
-      background: #ffffff;
-      cursor: pointer;
-      width: auto;
-    }
-    .history-cal-months {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 0.38rem;
-      margin-bottom: 0.65rem;
-    }
-    .history-month-btn {
-      padding: 0.45rem 0.25rem;
-      font-size: 0.8rem;
-      font-weight: 600;
-      border-radius: 6px;
-      border: 1px solid #e5e7eb;
-      background: #ffffff;
-      color: #374151;
-      cursor: pointer;
-      position: relative;
-      text-align: center;
-      transition: all 0.12s ease;
-    }
-    .history-month-btn:hover {
-      background: #f0fdf4;
-      border-color: #86efac;
-      color: #14532d;
-    }
-    .history-month-btn.has-data::after {
-      content: "";
-      display: block;
-      width: 5px;
-      height: 5px;
-      border-radius: 50%;
-      background: #16a34a;
-      margin: 2px auto 0;
-    }
-    .history-month-btn.no-data {
-      color: #9ca3af;
-      background: #f9fafb;
-    }
-    .history-month-btn.active {
-      background: #14532d;
-      color: #ffffff;
-      border-color: #14532d;
-    }
-    .history-month-btn.active::after {
-      background: #fde047;
-    }
-    .history-cal-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 0.4rem;
-      padding-top: 0.5rem;
-      border-top: 1px solid #f3f4f6;
-    }
-    .history-cal-action {
-      font-size: 0.76rem;
-      font-weight: 600;
-      padding: 0.3rem 0.55rem;
-      border-radius: 6px;
-      border: 1px solid #d1d5db;
-      background: #f9fafb;
-      color: #1f2937;
-      cursor: pointer;
-    }
-    .history-cal-action:hover {
-      background: #f3f4f6;
-    }
-    .history-cal-action.primary {
-      background: #14532d;
-      color: #ffffff;
-      border-color: #14532d;
-    }
-  </style>
+  <title>CSU NSRC — Student Emergency Needs &amp; Relief Inventory System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrapper">
+    <div class="login-shell">
+      <div class="login-brand-panel">
+        <div class="brand-badge">CARAGA STATE UNIVERSITY · AMPAYON</div>
+        <h1>NSRC Student Emergency Needs &amp; Relief Coordination System</h1>
+        <p class="brand-desc">
+          Unified incident logging, off-campus &amp; on-campus student assistance tracking,
+          and relief stockroom management for Caraga State University and partner responders.
+        </p>
 
-
-    <!-- LOGIN VIEW -->
-  <div id="loginScreen" class="login-wrapper">
-    <div class="login-card">
-      <div class="brand-badge">CARAGA STATE UNIVERSITY</div>
-      <h1>CSU NSRC Tracking System</h1>
-      <p class="subtitle">Centralized Incident Intake, Action Monitoring &amp; External Donation Coordination</p>
-
-      <!-- SIGN IN -->
-      <form id="loginForm">
-        <label for="loginUsername">Office / College Entity</label>
-        <select id="loginUsername" required>
-          <option value="" disabled selected>-- Select Office or College --</option>
-          <option value="CSU-NSRC">CSU-NSRC (Central Admin)</option>
-          <option value="CSU-CAA">CSU-CAA — College of Agriculture and Agri-Industries</option>
-          <option value="CSU-CCIS">CSU-CCIS — College of Computing and Information Sciences</option>
-          <option value="CSU-CED">CSU-CED — College of Education</option>
-          <option value="CSU-CEGS">CSU-CEGS — College of Engineering and Geosciences</option>
-          <option value="CSU-CHASS">CSU-CHASS — College of Humanities and Social Sciences</option>
-          <option value="CSU-CMNS">CSU-CMNS — College of Mathematics and Natural Sciences</option>
-          <option value="CSU-COFES">CSU-COFES — College of Forestry and Environmental Sciences</option>
-        </select>
-
-        <label for="loginAccountUsername">Username</label>
-        <input type="text" id="loginAccountUsername" placeholder="Enter username" autocomplete="username" required />
-
-        <label for="loginPassword">Password</label>
-        <input type="password" id="loginPassword" placeholder="Enter password" autocomplete="current-password" required />
-
-        <div id="loginError" class="error-box hidden"></div>
-        <div id="loginSuccess" class="success-box hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Sign In to Office Portal</button>
-
-        <p class="auth-switch">No account yet? <button type="button" class="link-btn" id="showRegisterBtn">Create an account</button></p>
-      </form>
-
-      <!-- CREATE ACCOUNT -->
-      <form id="registerForm" class="hidden">
-        <label for="regFullName">Full Name</label>
-        <input type="text" id="regFullName" placeholder="Last Name, First Name M.I." autocomplete="name" required />
-
-        <label for="regEntity">Office / College Entity</label>
-        <select id="regEntity" required></select>
-
-        <div id="regNsrcExtra" class="hidden">
-          <label for="regUnit">Your Office within CSU-NSRC</label>
-          <select id="regUnit">
-            <option value="" disabled selected>-- Select your office --</option>
-            <option value="ERT">ERT</option>
-            <option value="Student Engagement and Linkages Office">Student Engagement and Linkages Office</option>
-          </select>
-
-          <label for="regAdminCode">CSU-NSRC Access Code</label>
-          <input type="password" id="regAdminCode" placeholder="Given to you by CSU-NSRC" autocomplete="off" />
-        </div>
-
-        <label for="regUsername">Username</label>
-        <input type="text" id="regUsername" placeholder="Choose a username (min. 4 characters)" minlength="4" autocomplete="username" required />
-
-        <label for="regEmail">Email</label>
-        <input type="email" id="regEmail" placeholder="name@carsu.edu.ph" autocomplete="email" required />
-
-        <label for="regPassword">Password</label>
-        <input type="password" id="regPassword" placeholder="At least 8 characters" minlength="8" autocomplete="new-password" required />
-
-        <label for="regPassword2">Confirm Password</label>
-        <input type="password" id="regPassword2" placeholder="Repeat password" autocomplete="new-password" required />
-
-        <div id="registerError" class="error-box hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Create Account</button>
-
-        <p class="auth-switch">Already have an account? <button type="button" class="link-btn" id="showLoginBtn">Sign in</button></p>
-      </form>
-    </div>
-  </div>
-
-  <!-- ===================================================================== -->
-  <!-- PORTAL A: CSU NSRC CENTRAL ADMIN (WITH FULL MENU BAR & COLLEGE VIEWS) -->
-  <!-- ===================================================================== -->
-  <div id="adminShell" class="app-layout hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <span class="logo-tag">CSU NSRC</span>
-        <div>
-          <strong>CSU NSRC Central Admin</strong>
-          <small class="block text-muted">University-Wide Command, College Monitoring &amp; Logistics</small>
-        </div>
-      </div>
-
-
-      <div class="topbar-right">
-        <div class="event-picker">
-          <label for="adminIncidentSelect">Active Event:</label>
-          <select id="adminIncidentSelect"></select>
-          <span id="adminIncidentBadge" class="badge badge-closed">No Event</span>
-        </div>
-
-        <!-- YEAR / MONTH HISTORY DROPDOWN CALENDAR (ADMIN PORTAL) -->
-        <div class="history-cal-wrap" id="adminHistoryCalWrap">
-          <button type="button" class="history-cal-trigger" id="adminHistoryCalBtn" aria-expanded="false" onclick="toggleHistoryCalendar('admin', event)">
-            <span aria-hidden="true">&#128197;</span>
-            <span id="adminHistoryCalLabel">All History</span>
-            <span aria-hidden="true">&#9662;</span>
-          </button>
-          <div class="history-cal-popover hidden" id="adminHistoryCalPopover"></div>
-        </div>
-
-        <button type="button" class="btn btn-ghost" onclick="openReportModal()">Summary Report</button>
-        <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
-        <div class="account-menu">
-          <button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu" onclick="toggleAccountMenu(event)"><span class="avatar-initial">?</span></button>
-          <div class="account-dropdown hidden" role="menu">
-            <div class="acc-card">
-              <div class="avatar-lg"><span class="avatar-initial">?</span></div>
-              <strong class="acc-name"></strong>
-              <span class="acc-sub"></span>
-            </div>
-            <button type="button" role="menuitem" class="acc-item" onclick="openAccountModal()">Manage account</button>
-            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Sign out</button>
-          </div>
-        </div>
-      </div>
-    </header>
-
-
-    <div class="workspace-body">
-      <!-- LEFT SIDEBAR MENU -->
-      <aside class="sidebar">
-        <div class="sidebar-section-label">OVERVIEW</div>
-        <nav class="sidebar-nav">
-          <button type="button" class="nav-item active" data-view="summary" onclick="switchAdminView('summary')">
-            <span class="nav-title">Dashboard Summary</span>
-            <span id="navBadgeAll" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="hazard-map" onclick="switchAdminView('hazard-map')">
-            <span class="nav-title">Hazard Map</span>
-            <span id="navBadgeMap" class="nav-count">0</span>
-          </button>
-        </nav>
-
-
-        <div class="sidebar-divider"></div>
-        <div class="sidebar-section-label">7 CSU COLLEGES</div>
-        <nav class="sidebar-nav">
-          <button type="button" class="nav-item" data-view="college-CAA" onclick="switchAdminView('college-CAA')">
-            <span class="nav-title">CAA Reports</span>
-            <span id="navBadge-CAA" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="college-CCIS" onclick="switchAdminView('college-CCIS')">
-            <span class="nav-title">CCIS Reports</span>
-            <span id="navBadge-CCIS" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="college-CED" onclick="switchAdminView('college-CED')">
-            <span class="nav-title">CED Reports</span>
-            <span id="navBadge-CED" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="college-CEGS" onclick="switchAdminView('college-CEGS')">
-            <span class="nav-title">CEGS Reports</span>
-            <span id="navBadge-CEGS" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="college-CHASS" onclick="switchAdminView('college-CHASS')">
-            <span class="nav-title">CHASS Reports</span>
-            <span id="navBadge-CHASS" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="college-CMNS" onclick="switchAdminView('college-CMNS')">
-            <span class="nav-title">CMNS Reports</span>
-            <span id="navBadge-CMNS" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="college-COFES" onclick="switchAdminView('college-COFES')">
-            <span class="nav-title">COFES Reports</span>
-            <span id="navBadge-COFES" class="nav-count">0</span>
-          </button>
-        </nav>
-
-
-        <div class="sidebar-divider"></div>
-        <div class="sidebar-section-label">DETAILED RECORDS</div>
-        <nav class="sidebar-nav">
-          <button type="button" class="nav-item" data-view="evacuation" onclick="switchAdminView('evacuation')">
-            <span class="nav-title">Evacuation Records</span>
-            <span id="navBadgeEvac" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="donations" onclick="switchAdminView('donations')">
-            <span class="nav-title">Donation Records</span>
-            <span id="navBadgeDonations" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="relief" onclick="switchAdminView('relief')">
-            <span class="nav-title">Relief Goods Records</span>
-            <span id="navBadgeRelief" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-view="incidents" onclick="switchAdminView('incidents')">
-            <span class="nav-title">Incident Reporting</span>
-            <span id="navBadgeIncidents" class="nav-count">0</span>
-          </button>
-        </nav>
-      </aside>
-
-
-      <!-- ADMIN MAIN PANEL -->
-      <main class="main-content">
-
-
-        <!-- VIEW 1: DASHBOARD SUMMARY (ALL 7 COLLEGES OVERVIEW) -->
-        <div id="adminView-summary">
-          <section class="kpi-grid">
-            <div class="kpi-card clickable" onclick="openAdminKpiModal('students')">
-              <span class="kpi-label">Total Students Affected</span>
-              <strong id="kpiTotal" class="kpi-value">0</strong>
-              <span class="kpi-sub">Click to view name, ID, college &amp; program</span>
-            </div>
-            <div class="kpi-card clickable" onclick="openAdminKpiModal('relief')">
-              <span class="kpi-label">Relief Goods (Released / Requests)</span>
-              <strong id="kpiReliefGoods" class="kpi-value text-amber">0 / 0</strong>
-              <span class="kpi-sub">Click to view released over requests</span>
-            </div>
-            <div class="kpi-card clickable" onclick="openAdminKpiModal('incidents')">
-              <span class="kpi-label">Incidents</span>
-              <strong id="kpiIncidents" class="kpi-value text-blue">0</strong>
-              <span class="kpi-sub">Click to view recorded incidents</span>
-            </div>
-            <div class="kpi-card clickable" onclick="openAdminKpiModal('resolved')">
-              <span class="kpi-label">Resolved</span>
-              <strong id="kpiResolved" class="kpi-value text-green">0</strong>
-              <span class="kpi-sub">Click to view resolved reports</span>
-            </div>
-          </section>
-
-
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Summary Across All 7 CSU Colleges</h2>
-                <p class="text-muted text-sm">Click any college card below or in the left menu to inspect its detailed records.</p>
-              </div>
-              <span class="live-indicator">● Live Database Sync (15s)</span>
-            </div>
-            <div id="collegeCardsGrid" class="college-grid"></div>
-          </section>
-
-
-          <!-- ORIGINAL CLEAN ALL INCIDENTS SUMMARY -->
-          <section class="card incident-summary-card">
-            <div class="card-header">
-              <div>
-                <h2>All Incidents Summary</h2>
-                <p class="text-muted text-sm">Choose an incident to view, print, or download its summary report.</p>
-              </div>
-            </div>
-            <div data-incident-summary></div>
-          </section>
-
-        <!-- RECORD FILTER (DATE-ONLY FILTER + PHT CALENDAR + CSV EXPORT) -->
-        <section class="card" id="recordFilterCard">
-          <div class="card-header">
+        <div class="brand-highlights">
+          <div class="highlight-item">
+            <span class="highlight-dot"></span>
             <div>
-              <h2>Affected Student Records</h2>
-              <p class="text-muted text-sm">Click the Date header below to pick a submission date (gray dates have no records), and download the filtered records in CSV.</p>
-            </div>
-            <div class="flt-actions">
-              <span id="fltCount" class="text-sm text-muted">Loading records...</span>
-              <button type="button" class="btn btn-outline" id="fltReset">Reset Filter</button>
-              <button type="button" class="btn btn-gold flt-btn" id="fltCsv">Download CSV</button>
+              <strong>Real-Time Inter-Agency Sync</strong>
+              <span>Shared visibility across CSU NSRC, Butuan CDRRMO, and Barangay Ampayon</span>
             </div>
           </div>
-
-          <div class="table-responsive flt-scroll">
-            <table class="flt-table">
-              <thead>
-                <tr>
-                  <th class="th-flt-wrap" id="fltDateWrap">
-                    <button type="button" class="th-flt-btn" id="fltDateBtn" aria-expanded="false">
-                      <span>Date</span>
-                      <span class="th-flt-tag" id="fltDateLabel">All dates &#128197;</span>
-                    </button>
-                    <div class="cal-pop hidden" id="fltCal"></div>
-                  </th>
-                  <th class="th-plain">Incident</th>
-                  <th class="th-plain">College</th>
-                  <th class="th-plain">Student ID</th>
-                  <th class="th-plain">Full Name</th>
-                  <th class="th-plain">Program</th>
-                  <th class="th-plain">Address</th>
-                  <th class="th-plain">Impact</th>
-                  <th class="th-plain">Relief Goods</th>
-                  <th class="th-plain">NSRC Status</th>
-                </tr>
-              </thead>
-              <tbody id="fltBody"></tbody>
-            </table>
+          <div class="highlight-item">
+            <span class="highlight-dot"></span>
+            <div>
+              <strong>Ampayon Hazard Radar &amp; Pinning</strong>
+              <span>Interactive geospatial tracking of active and historical calamity incidents</span>
+            </div>
           </div>
-        </section>
-
-        <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Consolidated Affected Student Reports (All Colleges)</h2>
-                <p class="text-muted text-sm">University-wide intake summary for the selected event.</p>
-              </div>
-              <div class="header-actions">
-                <input type="text" id="searchSummaryStudent" placeholder="Search ID, name, college, or address..." oninput="renderSummaryStudentsTable()" />
-                <button class="btn btn-primary" onclick="openAdminStudentModal()">+ Record Affected Student</button>
-              </div>
+          <div class="highlight-item">
+            <span class="highlight-dot"></span>
+            <div>
+              <strong>Relief Inventory Accountability</strong>
+              <span>Live stock tracking, reorder alerts, and dispatch audit logs</span>
             </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>College</th>
-                    <th>Student ID</th>
-                    <th>Full Name</th>
-                    <th>Program</th>
-                    <th>Address</th>
-                    <th>Boarding House</th>
-                    <th>Contact</th>
-                    <th>Impact</th>
-                    <th>NSRC Status</th>
-                    <th>Shelter</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody id="summaryStudentsBody"></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-
-        <!-- VIEW 1B: AMPAYON HAZARD RADAR MAP (CSU NSRC EMERGENCY MONITORING GRID) -->
-        <div id="adminView-hazard-map" class="hidden">
-          <section class="card nsrc-map-card">
-            <div class="nsrc-hud-header">
-              <div class="nsrc-title-wrap">
-                <span class="nsrc-kicker">CSU NSRC EMERGENCY MONITORING GRID &middot; BRGY. AMPAYON, BUTUAN CITY</span>
-                <h2>Ampayon Hazard Radar Map</h2>
-                <p class="nsrc-sub">OpenStreetMap street-level radar of past &amp; recent incidents across Caraga State University and Brgy. Ampayon.</p>
-              </div>
-              <div class="header-actions">
-                <button type="button" class="btn btn-nsrc-ghost btn-sm" onclick="resetAmpayonMap()">Recenter Ampayon / CSU</button>
-                <button type="button" class="btn btn-nsrc-primary btn-sm" onclick="openModal('modalIncident')">+ Pin New Incident</button>
-              </div>
-            </div>
-
-            <div class="hazard-map-shell nsrc-theme">
-              <!-- Subtle CSU NSRC Tactical Corner Reticle Overlay -->
-              <svg class="nsrc-grid-overlay" viewBox="0 0 400 400" preserveAspectRatio="none" aria-hidden="true">
-                <g stroke="rgba(20, 83, 45, 0.18)" stroke-width="1" fill="none">
-                  <circle cx="400" cy="0" r="80" />
-                  <circle cx="400" cy="0" r="150" />
-                  <circle cx="400" cy="0" r="220" />
-                  <circle cx="400" cy="0" r="290" />
-                  <line x1="400" y1="0" x2="120" y2="280" />
-                  <line x1="400" y1="0" x2="210" y2="360" />
-                  <line x1="400" y1="0" x2="60" y2="160" />
-                </g>
-              </svg>
-
-              <!-- Floating Search & Place Drawer -->
-              <div class="map-floating-panel">
-                <div class="map-search-box">
-                  <span class="map-search-icon">&#128269;</span>
-                  <input type="text" id="mapPlaceSearch" placeholder="Search Purok, CHED, boarding house, flood..." oninput="filterMapLocations()" />
-                  <button type="button" id="mapSearchClear" class="map-clear-x hidden" onclick="clearMapSearch()" title="Clear">&times;</button>
-                </div>
-
-                <div class="map-filter-pills">
-                  <button type="button" class="map-pill active" data-map-filter="all" onclick="setMapFilter('all', this)">All Signals</button>
-                  <button type="button" class="map-pill" data-map-filter="recent" onclick="setMapFilter('recent', this)">Recent / Active</button>
-                  <button type="button" class="map-pill" data-map-filter="past" onclick="setMapFilter('past', this)">Past</button>
-                  <button type="button" class="map-pill" data-map-filter="shelter" onclick="setMapFilter('shelter', this)">Safe Zones</button>
-                </div>
-
-                <div id="mapPlaceList" class="map-place-list"></div>
-              </div>
-
-              <!-- Interactive OpenStreetMap Canvas -->
-              <div id="ampayonRadarMap" class="ampayon-map-canvas"></div>
-
-              <!-- Radar Legend -->
-              <div class="map-radar-legend">
-                <div class="legend-heading">CSU NSRC RADAR TELEMETRY</div>
-                <div><span class="legend-dot recent"></span> Active Danger Pulse</div>
-                <div><span class="legend-dot past"></span> Past Incident Log</div>
-                <div><span class="legend-dot shelter"></span> Safe Evacuation Hub</div>
-              </div>
-            </div>
-          </section>
-        </div>
-
-
-        <!-- VIEW 2: SPECIFIC COLLEGE RECORDS VIEW (VIEW REPORTS & UPDATE STATUS ONLY) -->
-        <div id="adminView-college" class="hidden">
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2 id="specificCollegeTitle">College Records</h2>
-                <p id="specificCollegeSubtitle" class="text-muted text-sm">Detailed incident submissions from this college.</p>
-              </div>
-              <div class="header-actions">
-                <input type="text" id="searchCollegeStudent" placeholder="Search ID, name, or address..." oninput="renderSpecificCollegeTable()" />
-              </div>
-            </div>
-
-
-            <div class="kpi-grid" style="margin-bottom: 1rem;">
-              <div class="kpi-card">
-                <span class="kpi-label">College Total</span>
-                <strong id="colKpiTotal" class="kpi-value">0</strong>
-              </div>
-              <div class="kpi-card">
-                <span class="kpi-label">Pending</span>
-                <strong id="colKpiPending" class="kpi-value text-amber">0</strong>
-              </div>
-              <div class="kpi-card">
-                <span class="kpi-label">Actioned / Sheltered</span>
-                <strong id="colKpiActioned" class="kpi-value text-blue">0</strong>
-              </div>
-              <div class="kpi-card">
-                <span class="kpi-label">Resolved</span>
-                <strong id="colKpiResolved" class="kpi-value text-green">0</strong>
-              </div>
-            </div>
-
-
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Student ID</th>
-                    <th>Full Name</th>
-                    <th>Program</th>
-                    <th>Address</th>
-                    <th>Boarding House</th>
-                    <th>Contact</th>
-                    <th>Impact</th>
-                    <th>NSRC Status</th>
-                    <th>Assigned Shelter</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody id="specificCollegeBody"></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-
-        <!-- VIEW 3: DETAILED EVACUATION RECORDS -->
-        <div id="adminView-evacuation" class="hidden">
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Evacuation Centers &amp; Capacity Records</h2>
-                <p class="text-muted text-sm">Manage evacuation facilities and live occupancy counts.</p>
-              </div>
-              <button class="btn btn-primary" onclick="openModal('modalCenter')">+ Add Evacuation Center</button>
-            </div>
-            <div id="centersList" class="centers-grid"></div>
-          </section>
-
-
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Sheltered Students Roster</h2>
-                <p class="text-muted text-sm">All affected students currently assigned to an evacuation center.</p>
-              </div>
-            </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Evacuation Center</th>
-                    <th>College</th>
-                    <th>Student ID</th>
-                    <th>Full Name</th>
-                    <th>Program</th>
-                    <th>Contact</th>
-                    <th>Current Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody id="shelteredStudentsBody"></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-
-        <!-- VIEW 4: DETAILED DONATION RECORDS -->
-        <div id="adminView-donations" class="hidden">
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>External Partner &amp; Donor Institutions</h2>
-                <p class="text-muted text-sm">Registered NGOs, LGUs, private organizations, and alumni donors.</p>
-              </div>
-              <div class="header-actions">
-                <button class="btn btn-outline" onclick="openModal('modalPartner')">+ Register Partner Institution</button>
-                <button class="btn btn-primary" onclick="openTxModal('IN')">+ Log External Donation (IN)</button>
-              </div>
-            </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Institution / Organization</th>
-                    <th>Type</th>
-                    <th>Contact Person</th>
-                    <th>Contact Details</th>
-                  </tr>
-                </thead>
-                <tbody id="partnersTableBody"></tbody>
-              </table>
-            </div>
-          </section>
-
-
-          <section class="card">
-            <div class="card-header">
-              <h2>Incoming Donation Records (IN)</h2>
-            </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Donor / Partner Institution</th>
-                    <th>Relief Item Donated</th>
-                    <th>Quantity Received</th>
-                    <th>Delivery Reference / Notes</th>
-                    <th>Recorded By</th>
-                  </tr>
-                </thead>
-                <tbody id="incomingDonationsBody"></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-
-        <!-- VIEW 5: DETAILED RELIEF GOODS RECORDS -->
-        <div id="adminView-relief" class="hidden">
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Relief Goods Inventory Stock</h2>
-                <p class="text-muted text-sm">Current warehouse inventory balance, low-stock monitoring, and expiration date control (Central Admin only).</p>
-              </div>
-              <div class="header-actions">
-                <button class="btn btn-outline" onclick="openModal('modalItem')">+ Add Relief Item</button>
-                <button class="btn btn-gold" onclick="openTxModal('OUT')">- Release Relief Goods (OUT)</button>
-              </div>
-            </div>
-            <div id="adminInvExpiryAlert" class="error-box hidden" style="margin-bottom: 0.75rem;"></div>
-            <div class="header-actions" style="margin-bottom: 0.75rem; align-items: center; flex-wrap: wrap;">
-              <label for="adminInvSort" class="text-sm" style="margin: 0; font-weight: 600;">Sort by:</label>
-              <select id="adminInvSort" style="width: auto;">
-                <option value="listed_desc">Date &amp; time listed (newest first)</option>
-                <option value="listed_asc">Date &amp; time listed (oldest first)</option>
-                <option value="name">Item name (A to Z)</option>
-                <option value="arrival_desc">Arrival date (newest first)</option>
-                <option value="exp_asc">Expiration date (soonest first)</option>
-                <option value="stock_asc">Stock on hand (lowest first)</option>
-              </select>
-              <span id="adminInvCount" class="text-sm text-muted"></span>
-            </div>
-            <div class="table-responsive" style="overflow: visible;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Relief Item</th>
-                    <th>Category</th>
-                    <th>Unit</th>
-                    <th>Alert Threshold</th>
-                    <th>Stock On Hand</th>
-                    <th>Arrived at NSRC Office</th>
-                    <th>Date &amp; Time Listed</th>
-                    <th>Expiration Date (Admin Set)</th>
-                  </tr>
-                </thead>
-                <tbody id="inventoryTableBody">
-                  <tr data-default-item="1" data-item-id="101" data-item-name="Family Food Pack (Rice, Canned Goods, Noodles)" data-category="Food &amp; Water" data-unit="packs" data-threshold="30" data-qty="150" data-arrived="2026-12-01" data-exp="2026-12-20">
-                    <td><strong>Family Food Pack (Rice, Canned Goods, Noodles)</strong></td>
-                    <td>Food &amp; Water</td>
-                    <td>packs</td>
-                    <td>30 packs</td>
-                    <td><strong>150</strong> packs</td>
-                    <td>Dec 1, 2026</td>
-                    <td>Dec 20, 2026</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="102" data-item-name="Bottled Drinking Water (500ml x 24)" data-category="Food &amp; Water" data-unit="cases" data-threshold="25" data-qty="120" data-arrived="2026-12-02" data-exp="2027-06-15">
-                    <td><strong>Bottled Drinking Water (500ml x 24)</strong></td>
-                    <td>Food &amp; Water</td>
-                    <td>cases</td>
-                    <td>25 cases</td>
-                    <td><strong>120</strong> cases</td>
-                    <td>Dec 2, 2026</td>
-                    <td>Jun 15, 2027</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="103" data-item-name="Ready-to-Eat Canned Sardines &amp; Corned Beef" data-category="Food &amp; Water" data-unit="tins" data-threshold="50" data-qty="240" data-arrived="2026-12-03" data-exp="2026-12-16">
-                    <td><strong>Ready-to-Eat Canned Sardines &amp; Corned Beef</strong></td>
-                    <td>Food &amp; Water</td>
-                    <td>tins</td>
-                    <td>50 tins</td>
-                    <td><strong>240</strong> tins</td>
-                    <td>Dec 3, 2026</td>
-                    <td>Dec 16, 2026</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="104" data-item-name="Instant Fortified Porridge / Champorado Mix" data-category="Food &amp; Water" data-unit="pouches" data-threshold="40" data-qty="95" data-arrived="2026-11-25" data-exp="2026-12-05">
-                    <td><strong>Instant Fortified Porridge / Champorado Mix</strong></td>
-                    <td>Food &amp; Water</td>
-                    <td>pouches</td>
-                    <td>40 pouches</td>
-                    <td><strong>95</strong> pouches</td>
-                    <td>Nov 25, 2026</td>
-                    <td>Dec 5, 2026</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="105" data-item-name="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-category="Hygiene &amp; Sleeping" data-unit="kits" data-threshold="20" data-qty="85" data-arrived="2026-12-04" data-exp="2027-08-30">
-                    <td><strong>Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)</strong></td>
-                    <td>Hygiene &amp; Sleeping</td>
-                    <td>kits</td>
-                    <td>20 kits</td>
-                    <td><strong>85</strong> kits</td>
-                    <td>Dec 4, 2026</td>
-                    <td>Aug 30, 2027</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="106" data-item-name="Folding Sleeping Mat &amp; Fleece Blanket Set" data-category="Hygiene &amp; Sleeping" data-unit="sets" data-threshold="15" data-qty="60" data-arrived="2026-12-05" data-exp="">
-                    <td><strong>Folding Sleeping Mat &amp; Fleece Blanket Set</strong></td>
-                    <td>Hygiene &amp; Sleeping</td>
-                    <td>sets</td>
-                    <td>15 sets</td>
-                    <td><strong>60</strong> sets</td>
-                    <td>Dec 5, 2026</td>
-                    <td>Not Set</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="107" data-item-name="First Aid &amp; Trauma Dressing Kit" data-category="Medical" data-unit="kits" data-threshold="15" data-qty="40" data-arrived="2026-12-06" data-exp="2027-03-10">
-                    <td><strong>First Aid &amp; Trauma Dressing Kit</strong></td>
-                    <td>Medical</td>
-                    <td>kits</td>
-                    <td>15 kits</td>
-                    <td><strong>40</strong> kits</td>
-                    <td>Dec 6, 2026</td>
-                    <td>Mar 10, 2027</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="108" data-item-name="Paracetamol &amp; Oral Rehydration Salts (ORS) Pack" data-category="Medical" data-unit="boxes" data-threshold="20" data-qty="55" data-arrived="2026-12-07" data-exp="2026-12-18">
-                    <td><strong>Paracetamol &amp; Oral Rehydration Salts (ORS) Pack</strong></td>
-                    <td>Medical</td>
-                    <td>boxes</td>
-                    <td>20 boxes</td>
-                    <td><strong>55</strong> boxes</td>
-                    <td>Dec 7, 2026</td>
-                    <td>Dec 18, 2026</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="109" data-item-name="Emergency Raincoat &amp; Dry Clothes Pack" data-category="Clothing &amp; Shelter" data-unit="packs" data-threshold="20" data-qty="70" data-arrived="2026-12-08" data-exp="">
-                    <td><strong>Emergency Raincoat &amp; Dry Clothes Pack</strong></td>
-                    <td>Clothing &amp; Shelter</td>
-                    <td>packs</td>
-                    <td>20 packs</td>
-                    <td><strong>70</strong> packs</td>
-                    <td>Dec 8, 2026</td>
-                    <td>Not Set</td>
-                  </tr>
-                  <tr data-default-item="1" data-item-id="110" data-item-name="Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight" data-category="Clothing &amp; Shelter" data-unit="sets" data-threshold="10" data-qty="35" data-arrived="2026-12-09" data-exp="">
-                    <td><strong>Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight</strong></td>
-                    <td>Clothing &amp; Shelter</td>
-                    <td>sets</td>
-                    <td>10 sets</td>
-                    <td><strong>35</strong> sets</td>
-                    <td>Dec 9, 2026</td>
-                    <td>Not Set</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-
-          <section class="card">
-            <div class="card-header">
-              <h2>Relief Goods Distribution &amp; Release Records (OUT)</h2>
-            </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Relief Item</th>
-                    <th>Quantity Released</th>
-                    <th>Recipient (College / Center / Student)</th>
-                    <th>Released By</th>
-                  </tr>
-                </thead>
-                <tbody id="outgoingReleasesBody"></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-
-        <!-- VIEW 6: INCIDENT REPORTING RECORDS -->
-        <div id="adminView-incidents" class="hidden">
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Incident &amp; Calamity Reporting Records</h2>
-                <p class="text-muted text-sm">Create new calamity events, close resolved events, or export official aftermath CSV reports.</p>
-              </div>
-              <button class="btn btn-primary" onclick="openModal('modalIncident')">+ Record New Incident</button>
-            </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Incident Title</th>
-                    <th>Hazard Type</th>
-                    <th>Incident Date / Info</th>
-                    <th>Affected Students</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="incidentsTableBody"></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-
-      </main>
-    </div>
-  </div>
-
-
-  <!-- ===================================================================== -->
-  <!-- PORTAL B: COLLEGE FOCAL PORTAL (NO MENU BAR — DIRECT SUBMIT & UPDATE) -->
-  <!-- ===================================================================== -->
-  <div id="collegeShell" class="app-layout hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <span class="logo-tag">CSU NSRC</span>
-        <div>
-          <strong id="colPortalTitle">College Focal Portal</strong>
-          <small id="colPortalSubtitle" class="block text-muted">College Incident Intake &amp; Record Management</small>
+          </div>
         </div>
       </div>
 
-
-      <div class="topbar-right">
-        <div class="event-picker">
-          <label for="colIncidentSelect">Active Event:</label>
-          <select id="colIncidentSelect"></select>
-          <span id="colIncidentBadge" class="badge badge-closed">No Event</span>
-        </div>
-
-        <!-- YEAR / MONTH HISTORY DROPDOWN CALENDAR (COLLEGE PORTAL) -->
-        <div class="history-cal-wrap" id="collegeHistoryCalWrap">
-          <button type="button" class="history-cal-trigger" id="collegeHistoryCalBtn" aria-expanded="false" onclick="toggleHistoryCalendar('college', event)">
-            <span aria-hidden="true">&#128197;</span>
-            <span id="collegeHistoryCalLabel">All History</span>
-            <span aria-hidden="true">&#9662;</span>
-          </button>
-          <div class="history-cal-popover hidden" id="collegeHistoryCalPopover"></div>
-        </div>
-
-        <button type="button" class="btn btn-ghost" onclick="openReportModal()">Summary Report</button>
-        <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
-        <div class="account-menu">
-          <button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu" onclick="toggleAccountMenu(event)"><span class="avatar-initial">?</span></button>
-          <div class="account-dropdown hidden" role="menu">
-            <div class="acc-card">
-              <div class="avatar-lg"><span class="avatar-initial">?</span></div>
-              <strong class="acc-name"></strong>
-              <span class="acc-sub"></span>
-            </div>
-            <button type="button" role="menuitem" class="acc-item" onclick="openAccountModal()">Manage account</button>
-            <button type="button" role="menuitem" class="acc-item" onclick="logout()">Sign out</button>
+      <div class="login-card">
+        <div class="login-header">
+          <div class="crest-circle">NSRC</div>
+          <div>
+            <h2>Agency Portal Sign In</h2>
+            <p class="subtitle">Select a preset role or enter authorized credentials</p>
           </div>
+        </div>
+
+        <form id="loginForm">
+          <label for="username">Username</label>
+          <input type="text" id="username" placeholder="Enter username" required />
+
+          <label for="password">Password</label>
+          <input type="password" id="password" placeholder="Enter password" required />
+
+          <button type="submit" class="btn btn-primary btn-block">Sign In to Portal</button>
+          <p id="loginError" class="error-msg"></p>
+        </form>
+
+        <div class="quick-accounts">
+          <span class="quick-title">Quick Demo Access</span>
+          <div class="quick-grid">
+            <button type="button" class="quick-btn" data-user="nsrc_admin" data-pass="nsrc2026">
+              <strong>CSU NSRC Admin</strong>
+              <span>Full Management</span>
+            </button>
+            <button type="button" class="quick-btn" data-user="cdrrmo_butuan" data-pass="cdrrmo2026">
+              <strong>Butuan CDRRMO</strong>
+              <span>Rescue &amp; Fulfillment</span>
+            </button>
+            <button type="button" class="quick-btn" data-user="brgy_ampayon" data-pass="ampayon2026">
+              <strong>Brgy. Ampayon</strong>
+              <span>Barangay DRRM</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APPLICATION VIEW -->
+  <div id="appView" class="app-wrapper hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <div class="logo-mark">CSU</div>
+          <div>
+            <div class="topbar-title-row">
+              <h1>CSU NSRC Emergency Coordination</h1>
+              <span class="campus-tag">Main Campus · Ampayon</span>
+            </div>
+            <span class="topbar-sub">Caraga State University · National Service Reserve Corps</span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="user-pill">
+            <span id="currentUserName" class="user-name">User</span>
+            <span id="currentUserRole" class="role-badge">Role</span>
+          </div>
+          <button id="logoutBtn" class="btn btn-outline-light btn-sm">Sign Out</button>
         </div>
       </div>
     </header>
 
+    <div class="subnav-wrap">
+      <nav class="tabs" aria-label="Primary Sections">
+        <button class="tab-btn active" data-tab="needsTab">Student Needs &amp; Assistance</button>
+        <button class="tab-btn" data-tab="incidentsTab">Calamity &amp; Incident Records</button>
+        <button class="tab-btn" data-tab="inventoryTab">NSRC Relief Inventory</button>
+        <button class="tab-btn" data-tab="mapTab">Ampayon Hazard Map</button>
+      </nav>
+    </div>
 
     <main class="container">
-      <!-- COLLEGE KPI SUMMARY (ALL 4 CLICKABLE) -->
+      <!-- KPI SUMMARY STRIP -->
       <section class="kpi-grid">
-        <div class="kpi-card clickable" onclick="openCollegeKpiModal('students')">
-          <span class="kpi-label">Total Students Affected</span>
-          <strong id="myColTotal" class="kpi-value">0</strong>
-          <span class="kpi-sub">Click to view name &amp; ID number</span>
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Total Affected Students</span>
+            <span class="kpi-dot kpi-dot-green"></span>
+          </div>
+          <div id="kpiTotal" class="kpi-value">0</div>
+          <span class="kpi-foot">Logged across selected filter</span>
         </div>
-        <div class="kpi-card clickable" onclick="openCollegeKpiModal('relief')">
-          <span class="kpi-label">Relief Goods (Released / Requests)</span>
-          <strong id="myColReliefGoods" class="kpi-value text-amber">0 / 0</strong>
-          <span class="kpi-sub">Click to view goods, requests &amp; released</span>
+        <div class="kpi-card kpi-pending">
+          <div class="kpi-top">
+            <span class="kpi-label">Pending Assistance</span>
+            <span class="kpi-dot kpi-dot-amber"></span>
+          </div>
+          <div id="kpiPending" class="kpi-value">0</div>
+          <span class="kpi-foot">Awaiting responder dispatch</span>
         </div>
-        <div class="kpi-card clickable" onclick="openCollegeKpiModal('evacuation')">
-          <span class="kpi-label">Evacuation</span>
-          <strong id="myColEvacuation" class="kpi-value text-blue">0</strong>
-          <span class="kpi-sub">Click to view evacuation &amp; student counts</span>
+        <div class="kpi-card kpi-progress">
+          <div class="kpi-top">
+            <span class="kpi-label">In Progress</span>
+            <span class="kpi-dot kpi-dot-blue"></span>
+          </div>
+          <div id="kpiProgress" class="kpi-value">0</div>
+          <span class="kpi-foot">Active field response</span>
         </div>
-        <div class="kpi-card clickable" onclick="openCollegeKpiModal('resolved')">
-          <span class="kpi-label">Resolved</span>
-          <strong id="myColResolved" class="kpi-value text-green">0</strong>
-          <span class="kpi-sub">Click to view resolved reports</span>
+        <div class="kpi-card kpi-fulfilled">
+          <div class="kpi-top">
+            <span class="kpi-label">Fulfilled / Assisted</span>
+            <span class="kpi-dot kpi-dot-emerald"></span>
+          </div>
+          <div id="kpiFulfilled" class="kpi-value">0</div>
+          <span class="kpi-foot">Verified relief delivered</span>
         </div>
       </section>
 
-
-      <!-- SUMMARY ACROSS ALL 7 CSU COLLEGES (COUNTS ONLY — DETAILS RESTRICTED) -->
-      <section class="card">
-        <div class="card-header">
+      <!-- TAB 1: STUDENT NEEDS -->
+      <section id="needsTab" class="tab-panel active">
+        <div class="panel-header">
           <div>
-            <h2>Summary Across All 7 CSU Colleges</h2>
-            <p class="text-muted text-sm">Campus-wide report counts per college for the selected event (individual student details are restricted to each college and CSU NSRC Admin).</p>
+            <h2>Affected Student Needs Directory</h2>
+            <p class="text-muted">Live inter-agency log for CSU NSRC, Butuan CDRRMO, and Barangay Ampayon responders.</p>
           </div>
-          <span class="badge badge-closed">Counts Only</span>
+          <button id="openNeedModalBtn" class="btn btn-primary admin-only">+ Log Affected Student</button>
         </div>
-        <div id="collegePortalAllCollegesGrid" class="college-grid"></div>
-      </section>
 
-      <!-- TWO-COLUMN COLLEGE WORKSPACE: SUBMIT FORM + SUBMITTED RECORDS TABLE -->
-      <div class="college-workspace-grid">
-        <!-- LEFT: SUBMIT AFFECTED STUDENT / INCIDENT REPORT -->
-        <section class="card">
-          <div class="card-header">
-            <div>
-              <h2>Submit Affected Student Report</h2>
-              <p class="text-muted text-sm">Record students from your college affected by the selected event.</p>
-            </div>
+        <div class="filter-bar">
+          <div class="filter-group">
+            <label for="filterIncident">Calamity / Incident</label>
+            <select id="filterIncident"></select>
           </div>
-
-
-          <form id="collegeDirectStudentForm">
-            <label>Student ID *</label>
-            <input type="text" name="student_id" placeholder="Enter Student ID" required />
-
-
-            <label>Full Name *</label>
-            <input type="text" name="full_name" placeholder="Last Name, First Name M.I." required />
-
-
-            <label>Program / Degree *</label>
-            <input type="text" name="program" placeholder="Enter Degree Program" required />
-
-
-            <label>Current Address / Barangay *</label>
-            <input type="text" name="address" placeholder="Purok, Barangay, City/Municipality" required />
-
-
-            <label>Boarding House (Optional)</label>
-            <input type="text" name="boarding_house" placeholder="Enter Boarding House Name / Location" />
-
-
-            <label>Contact Number</label>
-            <input type="text" name="contact_number" placeholder="Enter Contact Number" />
-
-
-            <label>Incident Impact / Immediate Need *</label>
-            <select name="impact_type" required>
-              <option value="" disabled selected>-- Select Impact / Need --</option>
-              <option value="Stranded">Stranded</option>
-              <option value="House Flooded">House Flooded</option>
-              <option value="Displaced">Displaced (Needs Shelter)</option>
-              <option value="Injured">Injured / Medical Attention</option>
-              <option value="Needs Relief">Needs Food / Relief Pack</option>
+          <div class="filter-group">
+            <label for="filterLocation">Location Type</label>
+            <select id="filterLocation">
+              <option value="ALL">All Locations</option>
+              <option value="On-Campus">On-Campus (CSU Main)</option>
+              <option value="Off-Campus (Ampayon)">Off-Campus (Brgy. Ampayon)</option>
             </select>
-
-
-            <div id="colDirectFormError" class="error-box hidden"></div>
-            <div id="colDirectFormSuccess" class="success-box hidden"></div>
-
-
-            <button type="submit" class="btn btn-primary w-full" style="margin-top: 1rem;">Submit Report to CSU NSRC</button>
-          </form>
-        </section>
-
-
-        <!-- RIGHT: SUBMITTED RECORDS & UPDATE WORKFLOW -->
-        <div style="min-width:0">
-        <section class="card">
-          <div class="card-header">
-            <div>
-              <h2>Submitted College Records</h2>
-              <p class="text-muted text-sm">Update your submitted student details or track NSRC response actions.</p>
-            </div>
-            <div class="header-actions" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-              <input type="text" id="searchMyCollegeRecords" style="width: auto; min-width: 220px;" placeholder="Search ID, name, or address..." oninput="renderCollegePortalTable()" />
-              <div class="generate-summary-wrap" style="position: relative; display: inline-block;">
-                <button
-                  type="button"
-                  id="colGenerateSummaryBtn"
-                  class="btn btn-primary"
-                  onclick="toggleCollegeSummaryMenu(event)"
-                  style="display: inline-flex; align-items: center; gap: 0.4rem;"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  Generate Summary
-                </button>
-                <div
-                  id="colSummaryDropdown"
-                  class="hidden"
-                  style="position: absolute; right: 0; top: calc(100% + 6px); min-width: 205px; background: #ffffff; border: 1px solid #d1d5db; border-radius: 8px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12); z-index: 40; overflow: hidden;"
-                >
-                  <button
-                    type="button"
-                    onclick="exportCollegeSummaryPDF()"
-                    style="width: 100%; text-align: left; padding: 0.6rem 0.85rem; background: transparent; border: none; font-size: 0.85rem; color: #1f2937; cursor: pointer; display: flex; align-items: center; justify-content: space-between;"
-                    onmouseover="this.style.background='#f3f4f6'"
-                    onmouseout="this.style.background='transparent'"
-                  >
-                    <span>Download PDF Report</span>
-                    <span style="font-size: 0.7rem; font-weight: 700; color: #b91c1c; background: #fef2f2; padding: 2px 6px; border-radius: 4px;">PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onclick="exportCollegeSummaryCSV()"
-                    style="width: 100%; text-align: left; padding: 0.6rem 0.85rem; background: transparent; border: none; border-top: 1px solid #f3f4f6; font-size: 0.85rem; color: #1f2937; cursor: pointer; display: flex; align-items: center; justify-content: space-between;"
-                    onmouseover="this.style.background='#f3f4f6'"
-                    onmouseout="this.style.background='transparent'"
-                  >
-                    <span>Download CSV Data</span>
-                    <span style="font-size: 0.7rem; font-weight: 700; color: #15803d; background: #f0fdf4; padding: 2px 6px; border-radius: 4px;">CSV</span>
-                  </button>
-                </div>
-              </div>
-            </div>
           </div>
+          <div class="filter-group">
+            <label for="filterStatus">Assistance Status</label>
+            <select id="filterStatus">
+              <option value="ALL">All Statuses</option>
+              <option value="Pending">Pending</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Fulfilled">Fulfilled</option>
+            </select>
+          </div>
+        </div>
 
-
-          <div class="table-responsive">
+        <div class="table-card">
+          <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Student ID</th>
-                  <th>Full Name</th>
-                  <th>Program</th>
-                  <th>Address</th>
-                  <th>Boarding House</th>
-                  <th>Contact</th>
-                  <th>Impact</th>
-                  <th>NSRC Status</th>
-                  <th>Shelter</th>
+                  <th>Student Details</th>
+                  <th>Location &amp; Address</th>
+                  <th>Incident</th>
+                  <th>Needed Assistance</th>
+                  <th>Urgency</th>
+                  <th>Status &amp; Responder</th>
                   <th>Actions</th>
                 </tr>
               </thead>
-              <tbody id="myCollegeRecordsBody"></tbody>
+              <tbody id="needsTableBody"></tbody>
             </table>
           </div>
-        </section>
-
-        <!-- RELIEF GOODS INVENTORY (stock, dates received / released) -->
-      <section class="card" id="collegeInventoryCard">
-        <div class="card-header">
-          <div>
-            <h2>Relief Goods Inventory</h2>
-            <p id="invNote" class="text-muted text-sm">Stock on hand with expiration calendar and dates received/released. Click a column heading to sort.</p>
-          </div>
-          <div class="seg-tabs" role="tablist">
-            <button type="button" class="seg-btn active" data-invtab="stock" role="tab">Stock by Item</button>
-            <button type="button" class="seg-btn" data-invtab="log" role="tab">Received &amp; Released Log</button>
-          </div>
-        </div>
-        <div id="invExpiryAlert" class="error-box hidden" style="margin-bottom: 0.75rem;"></div>
-        <div class="header-actions inv-filters">
-          <input type="text" id="invSearch" placeholder="Search item, category, or recipient..." />
-          <select id="invTypeFilter" class="hidden" aria-label="Filter movements">
-            <option value="">All movements</option>
-            <option value="IN">Received (IN)</option>
-            <option value="OUT">Released (OUT)</option>
-          </select>
-          <span id="invCount" class="text-sm text-muted"></span>
-        </div>
-        <div class="table-responsive" style="overflow: visible;">
-          <table>
-            <thead id="invHead">
-              <tr>
-                <th>Relief Item</th>
-                <th>Category</th>
-                <th>Stock on Hand</th>
-                <th>Expiration Date</th>
-                <th>Total Received</th>
-                <th>Total Released</th>
-                <th>Last Received</th>
-                <th>Last Released</th>
-              </tr>
-            </thead>
-            <tbody id="invBody">
-              <tr>
-                <td><strong>Family Food Pack (Rice, Canned Goods, Noodles)</strong></td>
-                <td>Food &amp; Water</td>
-                <td><strong>150</strong> packs</td>
-                <td>Dec 20, 2026 <span class="badge badge-expiring">Expires in 11d</span></td>
-                <td>150 packs</td>
-                <td>0 packs</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Bottled Drinking Water (500ml x 24)</strong></td>
-                <td>Food &amp; Water</td>
-                <td><strong>120</strong> cases</td>
-                <td>Jun 15, 2027</td>
-                <td>120 cases</td>
-                <td>0 cases</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Ready-to-Eat Canned Sardines &amp; Corned Beef</strong></td>
-                <td>Food &amp; Water</td>
-                <td><strong>240</strong> tins</td>
-                <td>Dec 16, 2026 <span class="badge badge-expiring">Expires in 7d</span></td>
-                <td>240 tins</td>
-                <td>0 tins</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Instant Fortified Porridge / Champorado Mix</strong></td>
-                <td>Food &amp; Water</td>
-                <td><strong>95</strong> pouches</td>
-                <td>Dec 5, 2026 <span class="badge badge-expired">Expired</span></td>
-                <td>95 pouches</td>
-                <td>0 pouches</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)</strong></td>
-                <td>Hygiene &amp; Sleeping</td>
-                <td><strong>85</strong> kits</td>
-                <td>Aug 30, 2027</td>
-                <td>85 kits</td>
-                <td>0 kits</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Folding Sleeping Mat &amp; Fleece Blanket Set</strong></td>
-                <td>Hygiene &amp; Sleeping</td>
-                <td><strong>60</strong> sets</td>
-                <td>&mdash;</td>
-                <td>60 sets</td>
-                <td>0 sets</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>First Aid &amp; Trauma Dressing Kit</strong></td>
-                <td>Medical</td>
-                <td><strong>40</strong> kits</td>
-                <td>Mar 10, 2027</td>
-                <td>40 kits</td>
-                <td>0 kits</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Paracetamol &amp; Oral Rehydration Salts (ORS) Pack</strong></td>
-                <td>Medical</td>
-                <td><strong>55</strong> boxes</td>
-                <td>Dec 18, 2026 <span class="badge badge-expiring">Expires in 9d</span></td>
-                <td>55 boxes</td>
-                <td>0 boxes</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Emergency Raincoat &amp; Dry Clothes Pack</strong></td>
-                <td>Clothing &amp; Shelter</td>
-                <td><strong>70</strong> packs</td>
-                <td>&mdash;</td>
-                <td>70 packs</td>
-                <td>0 packs</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-              <tr>
-                <td><strong>Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight</strong></td>
-                <td>Clothing &amp; Shelter</td>
-                <td><strong>35</strong> sets</td>
-                <td>&mdash;</td>
-                <td>35 sets</td>
-                <td>0 sets</td>
-                <td>&mdash;</td>
-                <td>&mdash;</td>
-              </tr>
-            </tbody>
-          </table>
         </div>
       </section>
-      </div>
-      </div>
-    
-      
-    
-      <section class="card incident-summary-card">
-          <div class="card-header">
-            <div>
-              <h2>All Incidents Summary</h2>
-              <p class="text-muted text-sm">Choose an incident to view, print, or download its summary report.</p>
-            </div>
+
+      <!-- TAB 2: INCIDENTS -->
+      <section id="incidentsTab" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Calamity &amp; Incident Logs</h2>
+            <p class="text-muted">Manage active emergencies and historical calamity records with pinned map locations.</p>
           </div>
-          <div data-incident-summary></div>
-        </section>
+          <button id="openIncidentModalBtn" class="btn btn-primary admin-only">+ Record New Incident</button>
+        </div>
+        <div id="incidentsGrid" class="cards-grid"></div>
+      </section>
+
+      <!-- TAB 3: INVENTORY -->
+      <section id="inventoryTab" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>CSU NSRC Relief Stockroom Inventory</h2>
+            <p class="text-muted">Real-time tracking of relief goods available for student dispatch.</p>
+          </div>
+          <button id="openItemModalBtn" class="btn btn-primary admin-only">+ Add Relief Item</button>
+        </div>
+
+        <div class="table-card">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Item Name</th>
+                  <th>Category</th>
+                  <th>Available Stock</th>
+                  <th>Reorder Level</th>
+                  <th>Stock Status</th>
+                  <th class="admin-only">Stock Actions</th>
+                </tr>
+              </thead>
+              <tbody id="inventoryTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section-divider">
+          <h3>Recent Stock Movement Logs</h3>
+          <p class="text-muted text-sm">Audit trail of incoming supplies and field dispatches</p>
+        </div>
+        <div class="table-card">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date &amp; Time</th>
+                  <th>Item</th>
+                  <th>Action</th>
+                  <th>Change</th>
+                  <th>Remarks</th>
+                  <th>Recorded By</th>
+                </tr>
+              </thead>
+              <tbody id="inventoryLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: AMPAYON HAZARD MAP -->
+      <section id="mapTab" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Ampayon Calamity &amp; Affected Students Map</h2>
+            <p class="text-muted">Interactive GIS radar around Caraga State University Main Campus and Barangay Ampayon.</p>
+          </div>
+          <div class="map-legend-inline">
+            <span class="legend-chip legend-active"><i class="dot-active"></i> Active / New Incident</span>
+            <span class="legend-chip legend-past"><i class="dot-past"></i> Past Incident</span>
+            <span class="legend-chip legend-campus"><i class="dot-campus"></i> CSU Campus</span>
+          </div>
+        </div>
+
+        <div class="map-layout">
+          <div class="map-canvas-card">
+            <div class="map-toolbar">
+              <div class="map-filters">
+                <button type="button" class="map-filter-btn active" data-map-filter="ALL">All Pins</button>
+                <button type="button" class="map-filter-btn" data-map-filter="recent">Active / New</button>
+                <button type="button" class="map-filter-btn" data-map-filter="past">Past Incidents</button>
+                <button type="button" class="map-filter-btn" data-map-filter="campus">Campus Zones</button>
+              </div>
+              <button type="button" id="resetMapViewBtn" class="btn btn-outline btn-sm">Center on Ampayon</button>
+            </div>
+            <div id="ampayonRadarMap" class="radar-map-box"></div>
+          </div>
+
+          <aside class="map-sidebar-card">
+            <div class="map-sidebar-head">
+              <h3>Pinned Incident Locations</h3>
+              <span id="mapPinCountBadge" class="badge badge-info">0 Pins</span>
+            </div>
+            <div id="mapIncidentList" class="map-incident-list"></div>
+          </aside>
+        </div>
+      </section>
     </main>
   </div>
 
-
-  <!-- ===================================================================== -->
-  <!-- HTML-ONLY SEEDED STUDENT RECORDS (27 ACCOUNTS, 2024 TO DEC 10, 2026)  -->
-  <!-- ===================================================================== -->
-  <table id="htmlSeedStudents" class="hidden" aria-hidden="true">
-    <tbody>
-      <!-- Date Cluster 1: Dec 10, 2026 (5 submissions — Outside CSU Fire Incident) -->
-      <tr data-record-id="9001" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-10T11:45:00+08:00" data-college-code="COFES" data-student-id="231-01984" data-full-name="Soriano, Gabriel Andre T." data-program="BS Environmental Science" data-address="Purok 2, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Highway Front Boarding House" data-contact="0917-412-8831" data-impact="Needs Relief" data-status="Submitted" data-shelter="" data-relief-status="Requested" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs), Bottled Drinking Water (1 case)"></tr>
-      <tr data-record-id="9002" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-10T11:10:00+08:00" data-college-code="CHASS" data-student-id="241-01208" data-full-name="Magno, Camille Andrea P." data-program="BS Psychology" data-address="Purok 1, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Villa Verde Dormitory" data-contact="0918-524-9012" data-impact="Displaced" data-status="Received / Verified" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Folding Sleeping Mat & Fleece Blanket Set (1 set), Student Hygiene Kit (1 kit)"></tr>
-      <tr data-record-id="9003" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-10T10:35:00+08:00" data-college-code="CED" data-student-id="221-01675" data-full-name="Castillo, Jomar Vincent L." data-program="Bachelor of Elementary Education" data-address="Purok 3, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Rosales Student Lodge" data-contact="0927-631-4429" data-impact="Needs Relief" data-status="Action in Progress" data-shelter="" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (1 pack)"></tr>
-      <tr data-record-id="9004" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-10T10:05:00+08:00" data-college-code="CEGS" data-student-id="211-02411" data-full-name="Tolentino, Alyssa Marie R." data-program="BS Electronics Engineering" data-address="Purok 2, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Ampayon Corner Ladies Dorm" data-contact="0935-781-2204" data-impact="Displaced" data-status="Assisted / Sheltered" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit)"></tr>
-      <tr data-record-id="9005" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-10T09:40:00+08:00" data-college-code="CAA" data-student-id="241-00912" data-full-name="Dizon, Paolo Miguel S." data-program="BS Agricultural and Biosystems Engineering" data-address="Purok 4, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Santos Boarding House" data-contact="0945-890-3317" data-impact="Needs Relief" data-status="Submitted" data-shelter="" data-relief-status="Requested" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs)"></tr>
-
-      <!-- Date Cluster 2: Dec 9, 2026 (4 submissions — Outside CSU Fire Incident) -->
-      <tr data-record-id="9006" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-09T17:20:00+08:00" data-college-code="CCIS" data-student-id="221-01104" data-full-name="Reyes, Katrina Mae D." data-program="BS Information Technology" data-address="Purok 2, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Highway Front Boarding House" data-contact="0917-309-1182" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack), Student Hygiene Kit (1 kit)"></tr>
-      <tr data-record-id="9007" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-09T16:15:00+08:00" data-college-code="CMNS" data-student-id="231-00547" data-full-name="Villanueva, Mark Joshua B." data-program="BS Biology" data-address="Purok 1, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Green Gate Dormitory" data-contact="0919-642-7740" data-impact="Injured" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="First Aid &amp; Trauma Dressing Kit" data-relief-detail="First Aid & Trauma Dressing Kit (1 kit)"></tr>
-      <tr data-record-id="9008" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-09T15:05:00+08:00" data-college-code="CEGS" data-student-id="201-03118" data-full-name="Bautista, Christian Paul G." data-program="BS Civil Engineering" data-address="Purok 2, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Mabuhay Student Inn" data-contact="0926-514-6623" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Bottled Drinking Water (500ml x 24)" data-relief-detail="Bottled Drinking Water (1 case), Ready-to-Eat Canned Sardines & Corned Beef (4 tins)"></tr>
-      <tr data-record-id="9009" data-incident-title="Ampayon Highway Boarding House Fire" data-submitted-at="2026-12-09T14:10:00+08:00" data-college-code="CCIS" data-student-id="241-01833" data-full-name="Fernandez, Nicole Angela C." data-program="BS Computer Science" data-address="Purok 3, Brgy. Ampayon, Butuan City (Outside CSU)" data-boarding-house="Villa Verde Dormitory" data-contact="0936-812-5509" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="None" data-relief-item="" data-relief-detail="No relief requested"></tr>
-
-      <!-- Date Cluster 3: Nov 26, 2026 (3 submissions) -->
-      <tr data-record-id="9010" data-incident-title="CSU Incident" data-submitted-at="2026-11-26T16:40:00+08:00" data-college-code="CEGS" data-student-id="221-00894" data-full-name="Navarro, John Carlo M." data-program="BS Geodetic Engineering" data-address="Brgy. Antongalon, Butuan City" data-boarding-house="CSU Campus Dorm" data-contact="0917-908-4123" data-impact="Injured" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="First Aid &amp; Trauma Dressing Kit" data-relief-detail="First Aid & Trauma Dressing Kit (1 kit), Paracetamol & ORS Pack (1 box)"></tr>
-      <tr data-record-id="9011" data-incident-title="CSU Incident" data-submitted-at="2026-11-26T15:50:00+08:00" data-college-code="CMNS" data-student-id="211-01462" data-full-name="Sarmiento, Bea Clarisse V." data-program="BS Chemistry" data-address="Brgy. Baan Km. 3, Butuan City" data-boarding-house="" data-contact="0918-734-9821" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Bottled Drinking Water (500ml x 24)" data-relief-detail="Bottled Drinking Water (1 case)"></tr>
-      <tr data-record-id="9012" data-incident-title="CSU Incident" data-submitted-at="2026-11-26T14:25:00+08:00" data-college-code="CHASS" data-student-id="231-02109" data-full-name="Aquino, Rafael Luis E." data-program="BA Sociology" data-address="Brgy. Libertad, Butuan City" data-boarding-house="Palm Grove Boarding House" data-contact="0927-419-3308" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Folding Sleeping Mat &amp; Fleece Blanket Set" data-relief-detail="Folding Sleeping Mat & Fleece Blanket Set (1 set)"></tr>
-
-      <!-- Date Cluster 4: Jun 14, 2026 (3 submissions) -->
-      <tr data-record-id="9013" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T18:10:00+08:00" data-college-code="CAA" data-student-id="211-00765" data-full-name="Dela Cruz, Angelo Josef T." data-program="BS Agriculture" data-address="Purok 6, Brgy. Ampayon, Butuan City" data-boarding-house="" data-contact="0917-223-8874" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs), Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
-      <tr data-record-id="9014" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T16:45:00+08:00" data-college-code="CED" data-student-id="221-01930" data-full-name="Ocampo, Hannah Grace F." data-program="Bachelor of Secondary Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Riverside Boarding House" data-contact="0918-991-4432" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit), Folding Sleeping Mat & Fleece Blanket Set (1 set)"></tr>
-      <tr data-record-id="9015" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T15:20:00+08:00" data-college-code="CCIS" data-student-id="231-01488" data-full-name="Pascual, Bryan Kenneth R." data-program="BS Information Systems" data-address="Purok 7, Brgy. Ampayon, Butuan City" data-boarding-house="Creekside Student Pads" data-contact="0926-773-5591" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
-
-      <!-- Date Cluster 5: Nov 18, 2025 (3 submissions from 2025) -->
-      <tr data-record-id="9016" data-incident-title="Ampayon Flood" data-submitted-at="2025-11-18T17:05:00+08:00" data-college-code="CAA" data-student-id="201-01322" data-full-name="Lim, Ferdinand Jose M." data-program="BS Agribusiness" data-address="Purok 8, Brgy. Ampayon, Butuan City" data-boarding-house="" data-contact="0917-554-1920" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight" data-relief-detail="Heavy-Duty Tarpaulin Sheet & Solar Flashlight (1 set), Family Food Pack (1 pack)"></tr>
-      <tr data-record-id="9017" data-incident-title="Ampayon Flood" data-submitted-at="2025-11-18T15:30:00+08:00" data-college-code="CED" data-student-id="211-01744" data-full-name="Morales, Bianca Sophia N." data-program="Bachelor of Physical Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Ampayon East Dorm" data-contact="0919-802-6415" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Instant Fortified Porridge / Champorado Mix" data-relief-detail="Instant Fortified Porridge / Champorado Mix (4 pouches)"></tr>
-      <tr data-record-id="9018" data-incident-title="CSU Incident" data-submitted-at="2025-11-18T14:10:00+08:00" data-college-code="COFES" data-student-id="221-00619" data-full-name="Salazar, Dominic Rey H." data-program="BS Forestry" data-address="Purok 7, Brgy. Ampayon, Butuan City" data-boarding-house="Maple Student House" data-contact="0936-447-8893" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Paracetamol &amp; Oral Rehydration Salts (ORS) Pack" data-relief-detail="Paracetamol & Oral Rehydration Salts (ORS) Pack (1 box)"></tr>
-
-      <!-- Date Cluster 6: Aug 22, 2025 (3 fictional historical submissions — Typhoon Carina Monsoon Surge) -->
-      <tr data-record-id="9019" data-incident-title="August 2025 Monsoon Surge" data-submitted-at="2025-08-22T16:15:00+08:00" data-college-code="CCIS" data-student-id="221-02310" data-full-name="Valdez, Jericho Raymund S." data-program="BS Computer Science" data-address="Purok 4, Brgy. Ampayon, Butuan City" data-boarding-house="Blue Roof Student Lodge" data-contact="0917-684-2190" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (1 pack), Bottled Drinking Water (1 case)"></tr>
-      <tr data-record-id="9020" data-incident-title="August 2025 Monsoon Surge" data-submitted-at="2025-08-22T14:50:00+08:00" data-college-code="CEGS" data-student-id="211-01887" data-full-name="Mendoza, Clarissa Jane P." data-program="BS Mining Engineering" data-address="Brgy. Tiniwisan, Butuan City" data-boarding-house="Sunshine Dormitory" data-contact="0928-319-7402" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
-      <tr data-record-id="9021" data-incident-title="August 2025 Monsoon Surge" data-submitted-at="2025-08-22T11:30:00+08:00" data-college-code="CMNS" data-student-id="231-00941" data-full-name="Ramos, Patricia Anne G." data-program="BS Mathematics" data-address="Brgy. Taguibo, Butuan City" data-boarding-house="" data-contact="0939-502-8814" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Ready-to-Eat Canned Sardines &amp; Corned Beef" data-relief-detail="Ready-to-Eat Canned Sardines & Corned Beef (6 tins)"></tr>
-
-      <!-- Date Cluster 7: Feb 04, 2025 (3 fictional historical submissions — Shear Line Heavy Rainfall) -->
-      <tr data-record-id="9022" data-incident-title="February 2025 Shear Line Flood" data-submitted-at="2025-02-04T15:40:00+08:00" data-college-code="CHASS" data-student-id="211-02719" data-full-name="Gomez, Lorenzo Miguel D." data-program="AB Political Science" data-address="Purok 6, Brgy. Ampayon, Butuan City" data-boarding-house="St. Jude Boarding House" data-contact="0918-440-1129" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Folding Sleeping Mat &amp; Fleece Blanket Set" data-relief-detail="Folding Sleeping Mat & Fleece Blanket Set (1 set), Student Hygiene Kit (1 kit)"></tr>
-      <tr data-record-id="9023" data-incident-title="February 2025 Shear Line Flood" data-submitted-at="2025-02-04T13:20:00+08:00" data-college-code="COFES" data-student-id="201-01955" data-full-name="Estrada, Camille Joy R." data-program="BS Environmental Science" data-address="Brgy. Los Angeles, Butuan City" data-boarding-house="" data-contact="0927-885-6310" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs)"></tr>
-      <tr data-record-id="9024" data-incident-title="February 2025 Shear Line Flood" data-submitted-at="2025-02-04T10:15:00+08:00" data-college-code="CAA" data-student-id="221-01503" data-full-name="Torres, Emmanuel Joseph B." data-program="BS Agriculture" data-address="Brgy. Sumilihon, Butuan City" data-boarding-house="" data-contact="0946-210-9945" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Bottled Drinking Water (500ml x 24)" data-relief-detail="Bottled Drinking Water (1 case)"></tr>
-
-      <!-- Date Cluster 8: Oct 15, 2024 (3 fictional historical submissions — 2024 Archive) -->
-      <tr data-record-id="9025" data-incident-title="October 2024 Ampayon Flash Flood" data-submitted-at="2024-10-15T17:10:00+08:00" data-college-code="CED" data-student-id="201-02840" data-full-name="Villareal, Stephanie Mae L." data-program="Bachelor of Secondary Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Narra Student Dorm" data-contact="0917-932-4781" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit)"></tr>
-      <tr data-record-id="9026" data-incident-title="October 2024 Ampayon Flash Flood" data-submitted-at="2024-10-15T14:55:00+08:00" data-college-code="CCIS" data-student-id="211-00988" data-full-name="Evangelista, Kevin Joshua C." data-program="BS Information Technology" data-address="Purok 3, Brgy. Ampayon, Butuan City" data-boarding-house="Acacia Boarding House" data-contact="0919-571-3064" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (1 pack)"></tr>
-      <tr data-record-id="9027" data-incident-title="October 2024 Ampayon Flash Flood" data-submitted-at="2024-10-15T11:25:00+08:00" data-college-code="CEGS" data-student-id="201-01477" data-full-name="Alvarez, Danica Rose T." data-program="BS Civil Engineering" data-address="Brgy. Bading, Butuan City" data-boarding-house="" data-contact="0935-618-2940" data-impact="Injured" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="First Aid &amp; Trauma Dressing Kit" data-relief-detail="First Aid & Trauma Dressing Kit (1 kit)"></tr>
-    </tbody>
-  </table>
-
-
-  <!-- ===================================================================== -->
-  <!-- MODALS (SHARED ACROSS PORTALS)                                        -->
-  <!-- ===================================================================== -->
-
-
-  <!-- MODAL 0: KPI DRILL-DOWN DETAIL MODAL -->
-  <div id="modalKpiDetail" class="modal hidden">
-    <div class="modal-content modal-lg">
-      <div class="modal-header">
-        <h3 id="kpiModalTitle">Summary Details</h3>
-        <button class="close-btn" onclick="closeModal('modalKpiDetail')">&times;</button>
-      </div>
-      <div id="kpiModalBody"></div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-primary" onclick="closeModal('modalKpiDetail')">Close</button>
-      </div>
-    </div>
-  </div>
-
-
-  <!-- MODAL 1: ADMIN ADD AFFECTED STUDENT -->
-  <div id="modalStudent" class="modal hidden">
+  <!-- MODAL 1: LOG STUDENT NEED -->
+  <div id="modalNeed" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
-        <h3>Record Affected Student</h3>
-        <button class="close-btn" onclick="closeModal('modalStudent')">&times;</button>
+        <h3>Log Affected Student Need</h3>
+        <button class="close-btn" onclick="closeModal('modalNeed')">&times;</button>
       </div>
-      <form id="studentForm">
-        <label>College *</label>
-        <select id="stuCollegeId" name="college_id" required></select>
+      <form id="needForm">
+        <label>Calamity / Incident *</label>
+        <select name="incident_id" id="needIncidentSelect" required></select>
 
+        <div class="form-row">
+          <div>
+            <label>Student Full Name *</label>
+            <input type="text" name="student_name" placeholder="Enter Student Full Name" required />
+          </div>
+          <div>
+            <label>Student ID Number</label>
+            <input type="text" name="student_id_number" placeholder="Enter Student ID Number" />
+          </div>
+        </div>
 
-        <label>Student ID *</label>
-        <input type="text" name="student_id" placeholder="Enter Student ID" required />
+        <div class="form-row">
+          <div>
+            <label>College / Department</label>
+            <input type="text" name="college" placeholder="Enter College or Department" />
+          </div>
+          <div>
+            <label>Contact Number</label>
+            <input type="text" name="contact_number" placeholder="Enter Contact Number" />
+          </div>
+        </div>
 
+        <div class="form-row">
+          <div>
+            <label>Location Type *</label>
+            <select name="location_type" required>
+              <option value="" disabled selected>-- Select Location Type --</option>
+              <option value="Off-Campus (Ampayon)">Off-Campus (Brgy. Ampayon)</option>
+              <option value="On-Campus">On-Campus (CSU Main)</option>
+            </select>
+          </div>
+          <div>
+            <label>Urgency Level *</label>
+            <select name="urgency">
+              <option value="Critical">Critical (Immediate Rescue/Medical)</option>
+              <option value="High" selected>High</option>
+              <option value="Moderate">Moderate</option>
+            </select>
+          </div>
+        </div>
 
-        <label>Full Name *</label>
-        <input type="text" name="full_name" placeholder="Last Name, First Name M.I." required />
+        <label>Specific Location (Boarding House, Purok, Dormitory) *</label>
+        <input type="text" name="specific_location" placeholder="Enter Specific Location, Purok, or Boarding House" required />
 
-
-        <label>Program / Degree *</label>
-        <input type="text" name="program" placeholder="Enter Degree Program" required />
-
-
-        <label>Current Address / Barangay *</label>
-        <input type="text" name="address" placeholder="Purok, Barangay, City/Municipality" required />
-
-
-        <label>Boarding House (Optional)</label>
-        <input type="text" name="boarding_house" placeholder="Enter Boarding House Name / Location" />
-
-
-        <label>Contact Number</label>
-        <input type="text" name="contact_number" placeholder="Enter Contact Number" />
-
-
-        <label>Incident Impact / Immediate Need *</label>
-        <select name="impact_type" required>
-          <option value="" disabled selected>-- Select Impact / Need --</option>
-          <option value="Stranded">Stranded</option>
-          <option value="House Flooded">House Flooded</option>
-          <option value="Displaced">Displaced (Needs Shelter)</option>
-          <option value="Injured">Injured / Medical Attention</option>
-          <option value="Needs Relief">Needs Food / Relief Pack</option>
+        <label>Assistance Category *</label>
+        <select name="need_category" required>
+          <option value="" disabled selected>-- Select Assistance Category --</option>
+          <option value="Food & Drinking Water">Food &amp; Drinking Water</option>
+          <option value="Rescue / Evacuation">Rescue / Evacuation</option>
+          <option value="Temporary Shelter">Temporary Shelter</option>
+          <option value="Medical / First Aid">Medical / First Aid</option>
+          <option value="Hygiene & Clothing">Hygiene &amp; Clothing</option>
         </select>
 
+        <label>Specific Need Details *</label>
+        <textarea name="need_details" rows="3" placeholder="Describe the specific assistance needed" required></textarea>
 
-        <div id="studentFormError" class="error-box hidden"></div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" onclick="closeModal('modalStudent')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Student Record</button>
+          <button type="button" class="btn btn-ghost" onclick="closeModal('modalNeed')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Record</button>
         </div>
       </form>
     </div>
   </div>
 
-
-  <!-- MODAL 2: EDIT / UPDATE SUBMITTED STUDENT DATA (COLLEGE) -->
-  <div id="modalEditStudent" class="modal hidden">
+  <!-- MODAL 2: ADD INVENTORY ITEM -->
+  <div id="modalItem" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
-        <h3>Update Submitted Student Data</h3>
-        <button class="close-btn" onclick="closeModal('modalEditStudent')">&times;</button>
+        <h3>Add Relief Inventory Item</h3>
+        <button class="close-btn" onclick="closeModal('modalItem')">&times;</button>
       </div>
-      <form id="editStudentForm">
-        <input type="hidden" id="editRecordId" />
+      <form id="itemForm">
+        <label>Item Name *</label>
+        <input type="text" id="itemNameInput" name="item_name" list="itemNameOptions" placeholder="Select or enter item name" required />
+        <datalist id="itemNameOptions"></datalist>
 
+        <div class="form-row">
+          <div>
+            <label>Category *</label>
+            <select id="itemCategorySelect" name="category" required>
+              <option value="" disabled selected>-- Select Category --</option>
+              <option value="Food Supply">Food Supply</option>
+              <option value="Water & Hydration">Water &amp; Hydration</option>
+              <option value="Hygiene">Hygiene</option>
+              <option value="Medical">Medical</option>
+              <option value="Shelter & Bedding">Shelter &amp; Bedding</option>
+            </select>
+          </div>
+          <div>
+            <label>Unit *</label>
+            <select id="itemUnitSelect" name="unit" required>
+              <option value="" disabled selected>-- Select Unit --</option>
+              <option value="Packs">Packs</option>
+              <option value="Boxes">Boxes</option>
+              <option value="Gallons">Gallons</option>
+              <option value="Bottles">Bottles</option>
+              <option value="Kits">Kits</option>
+              <option value="Sets">Sets</option>
+              <option value="Sacks">Sacks</option>
+              <option value="Pieces">Pieces</option>
+            </select>
+          </div>
+        </div>
 
-        <label>Student ID (Read-Only)</label>
-        <input type="text" id="editStudentIdDisplay" disabled />
-
-
-        <label>Full Name *</label>
-        <input type="text" id="editFullName" required />
-
-
-        <label>Program / Degree *</label>
-        <input type="text" id="editProgram" required />
-
-
-        <label>Current Address / Barangay *</label>
-        <input type="text" id="editAddress" required />
-
-
-        <label>Boarding House (Optional)</label>
-        <input type="text" id="editBoardingHouse" placeholder="Enter Boarding House Name / Location" />
-
-
-        <label>Contact Number</label>
-        <input type="text" id="editContactNumber" />
-
-
-        <label>Incident Impact / Immediate Need *</label>
-        <select id="editImpactType" required>
-          <option value="Stranded">Stranded</option>
-          <option value="House Flooded">House Flooded</option>
-          <option value="Displaced">Displaced (Needs Shelter)</option>
-          <option value="Injured">Injured / Medical Attention</option>
-          <option value="Needs Relief">Needs Food / Relief Pack</option>
-        </select>
-
-
-        <label>Update Note / Reason for Change</label>
-        <input type="text" id="editUpdateNote" placeholder="Describe what changed (e.g., updated location or status)" />
-
+        <div class="form-row">
+          <div>
+            <label>Initial Quantity *</label>
+            <input type="number" name="quantity" min="0" value="0" required />
+          </div>
+          <div>
+            <label>Low-Stock Alert Threshold *</label>
+            <input type="number" name="reorder_level" min="1" value="15" required />
+          </div>
+        </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" onclick="closeModal('modalEditStudent')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Updated Data</button>
+          <button type="button" class="btn btn-ghost" onclick="closeModal('modalItem')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Item</button>
         </div>
       </form>
     </div>
   </div>
 
-
-  <!-- MODAL 3: NSRC ACTION UPDATE & AUDIT LOG -->
-  <div id="modalCase" class="modal hidden">
+  <!-- MODAL 3: ADJUST STOCK -->
+  <div id="modalAdjust" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
-        <h3>Case Details &amp; Action Audit Trail</h3>
-        <button class="close-btn" onclick="closeModal('modalCase')">&times;</button>
+        <h3 id="adjustModalTitle">Update Stock</h3>
+        <button class="close-btn" onclick="closeModal('modalAdjust')">&times;</button>
       </div>
-      <div id="caseStudentSummary" class="summary-box"></div>
+      <form id="adjustForm">
+        <input type="hidden" id="adjustItemId" />
+        <input type="hidden" id="adjustActionType" />
+        <label>Quantity *</label>
+        <input type="number" id="adjustAmount" min="1" required />
 
+        <label>Remarks / Destination *</label>
+        <input type="text" id="adjustRemarks" placeholder="Enter destination or supplier remarks" required />
 
-      <form id="caseUpdateForm" class="admin-only">
-        <input type="hidden" id="caseRecordId" />
-        <label>Update NSRC Action Status</label>
-        <select id="caseStatusSelect" required>
-          <option value="Received / Verified">Received / Verified</option>
-          <option value="Action in Progress">Action in Progress</option>
-          <option value="Assisted / Sheltered">Assisted / Sheltered</option>
-          <option value="Resolved">Resolved</option>
-        </select>
-
-
-        <label>Assign Evacuation Center (Optional)</label>
-        <select id="caseCenterSelect">
-          <option value="">-- No Shelter Assignment --</option>
-        </select>
-
-
-        <label>Action Taken / Remarks *</label>
-        <textarea id="caseActionNotes" rows="2" placeholder="Describe action taken by CSU NSRC..." required></textarea>
-
-
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 0.75rem;">Save Status &amp; Record Action</button>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('modalAdjust')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Confirm Update</button>
+        </div>
       </form>
-
-
-      <h4 class="sub-heading">Action Audit Trail</h4>
-      <div id="caseLogsList" class="audit-list"></div>
     </div>
   </div>
 
-
-  <!-- MODAL 4: RECORD NEW INCIDENT -->
+  <!-- MODAL 4: RECORD NEW INCIDENT WITH LOCATION PINNING -->
   <div id="modalIncident" class="modal hidden">
-    <div class="modal-content">
+    <div class="modal-content modal-content-lg">
       <div class="modal-header">
         <h3>Record New Calamity / Incident</h3>
         <button class="close-btn" onclick="closeModal('modalIncident')">&times;</button>
       </div>
       <form id="incidentForm">
-        <label>Incident Title *</label>
-        <input type="text" name="title" placeholder="Enter Calamity or Incident Name" required />
+        <div class="form-row">
+          <div>
+            <label>Incident Title *</label>
+            <input type="text" name="title" placeholder="Enter Calamity or Incident Name" required />
+          </div>
+          <div>
+            <label>Hazard Type *</label>
+            <select name="hazard_type" required>
+              <option value="" disabled selected>-- Select Hazard Type --</option>
+              <option value="Typhoon">Typhoon</option>
+              <option value="Flash Flood">Flash Flood</option>
+              <option value="Fire">Fire</option>
+              <option value="Earthquake">Earthquake</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
 
+        <label>Incident Location *</label>
+        <div class="inc-loc-row">
+          <input
+            type="text"
+            id="incLocationInput"
+            name="location"
+            placeholder="e.g., Purok 2, Brgy. Ampayon (Across Maharlika Hwy)"
+            required
+          />
+          <button type="button" class="btn btn-outline btn-sm" id="incGeocodeBtn">Find on Map</button>
+        </div>
 
-        <label>Hazard Type *</label>
-        <select name="hazard_type" required>
-          <option value="" disabled selected>-- Select Hazard Type --</option>
-          <option value="Typhoon">Typhoon</option>
-          <option value="Flash Flood">Flash Flood</option>
-          <option value="Fire">Fire</option>
-          <option value="Earthquake">Earthquake</option>
-          <option value="Other">Other</option>
-        </select>
+        <div class="inc-preset-bar">
+          <span class="text-sm text-muted">Quick Pin:</span>
+          <button type="button" class="inc-preset-chip" data-loc="Purok 2–3 Commercial &amp; Boarding Strip, Brgy. Ampayon" data-lat="8.9558" data-lng="125.6002">Purok 2–3 Highway</button>
+          <button type="button" class="inc-preset-chip" data-loc="Purok 5–8 Creekside &amp; Low-Lying Zone, Brgy. Ampayon" data-lat="8.9596" data-lng="125.6018">Purok 5–8 Creekside</button>
+          <button type="button" class="inc-preset-chip" data-loc="South Ampayon Boarding Perimeter, KM 7 NH1" data-lat="8.9522" data-lng="125.5956">South Ampayon</button>
+          <button type="button" class="inc-preset-chip" data-loc="North Ampayon – Tiniwisan Boundary" data-lat="8.9612" data-lng="125.5995">North Ampayon</button>
+        </div>
 
+        <div class="inc-picker-wrap">
+          <div id="incidentLocationPickerMap" class="inc-picker-map"></div>
+          <div class="inc-picker-meta">
+            <span id="incCoordsDisplay" class="text-sm text-muted">Click anywhere on the map or pick a sector to drop the exact pin.</span>
+          </div>
+        </div>
+
+        <input type="hidden" id="incLatitude" name="latitude" />
+        <input type="hidden" id="incLongitude" name="longitude" />
 
         <label>Incident Date / Period (Optional)</label>
         <input type="text" name="incident_date" placeholder="Enter Date or Period" />
-
 
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" onclick="closeModal('modalIncident')">Cancel</button>
@@ -1529,711 +541,7 @@
     </div>
   </div>
 
-
-  <!-- MODAL 5: REGISTER EXTERNAL PARTNER INSTITUTION -->
-  <div id="modalPartner" class="modal hidden">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>Register External Partner Institution</h3>
-        <button class="close-btn" onclick="closeModal('modalPartner')">&times;</button>
-      </div>
-      <form id="partnerForm">
-        <label>Institution / Organization Name *</label>
-        <input type="text" name="institution_name" placeholder="Enter Organization Name" required />
-
-
-        <label>Institution Type *</label>
-        <select name="partner_type" required>
-          <option value="" disabled selected>-- Select Organization Type --</option>
-          <option value="NGO">NGO</option>
-          <option value="Government / LGU">Government / LGU</option>
-          <option value="Academic Institution">Academic Institution</option>
-          <option value="Private / Corporate">Private / Corporate</option>
-          <option value="Alumni / Individual">Alumni / Individual</option>
-        </select>
-
-
-        <label>Contact Person</label>
-        <input type="text" name="contact_person" placeholder="Enter Contact Person" />
-
-
-        <label>Contact Details</label>
-        <input type="text" name="contact_details" placeholder="Enter Phone or Email" />
-
-
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" onclick="closeModal('modalPartner')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Partner Institution</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- MODAL 6: LOG DONATION (IN) OR RELIEF RELEASE (OUT) -->
-  <div id="modalTx" class="modal hidden">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3 id="txModalTitle">Log External Donation</h3>
-        <button class="close-btn" onclick="closeModal('modalTx')">&times;</button>
-      </div>
-      <form id="txForm">
-        <input type="hidden" id="txType" name="tx_type" />
-
-
-        <label>Relief Item *</label>
-        <select id="txItemSelect" name="item_id" required></select>
-
-
-        <div id="txPartnerGroup">
-          <label>External Partner / Donor Institution</label>
-          <select id="txPartnerSelect" name="partner_id">
-            <option value="">-- Walk-in / Unlisted Donor --</option>
-          </select>
-        </div>
-
-
-        <label id="txSourceLabel">Donor Details / Reference *</label>
-        <input type="text" id="txSourceInput" name="source_or_recipient" placeholder="Enter Details" required />
-
-
-        <label>Quantity *</label>
-        <input type="number" name="quantity" min="1" placeholder="Enter Quantity" required />
-
-
-        <div id="txError" class="error-box hidden"></div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" onclick="closeModal('modalTx')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Record Transaction</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- MODAL 7: ADD EVACUATION CENTER -->
-  <div id="modalCenter" class="modal hidden">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>Add Evacuation Center</h3>
-        <button class="close-btn" onclick="closeModal('modalCenter')">&times;</button>
-      </div>
-      <form id="centerForm">
-        <label>Center Name *</label>
-        <input type="text" name="name" placeholder="Enter Facility Name" required />
-
-
-        <label>Location *</label>
-        <input type="text" name="location" placeholder="Enter Campus / Barangay Location" required />
-
-
-        <label>Maximum Capacity (Persons) *</label>
-        <input type="number" name="max_capacity" min="1" placeholder="Enter Max Capacity" required />
-
-
-        <label>Available Amenities</label>
-        <input type="text" name="amenities" placeholder="Enter Available Amenities" />
-
-
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" onclick="closeModal('modalCenter')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Evacuation Center</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- MODAL 8: ADD RELIEF INVENTORY ITEM -->
-  <div id="modalItem" class="modal hidden">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>Add Relief Inventory Item</h3>
-        <button class="close-btn" onclick="closeModal('modalItem')">&times;</button>
-      </div>
-      <form id="itemForm">
-        <label>Item Name *</label>
-        <input type="text" name="item_name" placeholder="Enter Relief Item Name" required />
-
-
-        <label>Category *</label>
-        <select name="category" required>
-          <option value="" disabled selected>-- Select Category --</option>
-          <option value="Food & Water">Food &amp; Water</option>
-          <option value="Hygiene & Sleeping">Hygiene &amp; Sleeping</option>
-          <option value="Medical">Medical</option>
-          <option value="Clothing & Shelter">Clothing &amp; Shelter</option>
-          <option value="Other">Other</option>
-        </select>
-
-
-        <label>Unit of Measure *</label>
-        <input type="text" name="unit" placeholder="e.g., packs, bottles, boxes, kits" required />
-
-
-        <label>Stock on Hand (Initial Quantity) *</label>
-        <input type="number" id="itemStockOnHand" name="quantity_on_hand" min="0" step="1" placeholder="Units currently on hand (e.g., 150)" required />
-
-
-        <label>Low-Stock Alert Threshold *</label>
-        <input type="number" name="reorder_threshold" min="1" placeholder="Enter Alert Threshold" required />
-
-
-        <label>Date Arrived in NSRC Office *</label>
-        <input type="date" id="itemArrivedDate" name="date_arrived" required oninput="document.getElementById('itemExpDate').min = this.value" />
-        <p class="text-sm text-muted" style="margin: 0.25rem 0 0;">Today's date is filled in automatically. Earlier dates cannot be selected.</p>
-
-
-        <label>Expiration Date (Set by Central Admin — Optional)</label>
-        <input type="date" id="itemExpDate" name="expiration_date" />
-
-
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" onclick="closeModal('modalItem')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Relief Item</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- MODAL: SUMMARY REPORT -->
-  <div id="modalReport" class="modal hidden">
-    <div class="modal-content modal-lg" style="max-width: 960px;">
-      <div class="modal-header">
-        <h3>Summary Report</h3>
-        <button class="close-btn" onclick="closeModal('modalReport')">&times;</button>
-      </div>
-      <div class="report-toolbar">
-        <button type="button" class="btn btn-primary" id="reportPrintBtn">Print / Save as PDF</button>
-        <button type="button" class="btn btn-outline" id="reportCsvBtn">Download CSV</button>
-        <span id="reportHint" class="text-sm text-muted">In the print window, choose &ldquo;Save as PDF&rdquo; as the destination to download a PDF.</span>
-      </div>
-      <div class="rpt-preview"><div id="reportPaper" class="rpt"></div></div>
-    </div>
-  </div>
-
-  <!-- MODAL: PRIVATE MESSAGES -->
-  <div id="modalMessages" class="modal hidden">
-    <div class="modal-content modal-lg">
-      <div class="modal-header">
-        <h3 id="msgTitle">Messages</h3>
-        <button class="close-btn" onclick="closeModal('modalMessages')">&times;</button>
-      </div>
-      <div id="msgLayout" class="msg-layout">
-        <aside id="msgThreadList" class="msg-threads hidden">
-          <input type="text" id="msgSearch" placeholder="Search college or username..." />
-          <div id="msgThreads"></div>
-        </aside>
-        <section class="msg-pane">
-          <div id="msgHeader" class="msg-header">Private conversation with CSU NSRC</div>
-          <div id="msgList" class="msg-list" aria-live="polite"></div>
-          <form id="msgForm" class="msg-form">
-            <textarea id="msgInput" rows="2" maxlength="2000" placeholder="Write a private message... (Enter to send, Shift+Enter for a new line)"></textarea>
-            <button type="submit" class="btn btn-primary" id="msgSend">Send</button>
-          </form>
-          <div id="msgError" class="error-box hidden"></div>
-        </section>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: MY ACCOUNT (change username / password) -->
-  <div id="modalAccount" class="modal hidden">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>My Account</h3>
-        <button class="close-btn" onclick="closeModal('modalAccount')">&times;</button>
-      </div>
-      <p class="text-sm text-muted">Signed in as <strong id="accCurrentUsername"></strong></p>
-
-      <form id="changeUsernameForm">
-        <h4 class="sub-heading">Change Username</h4>
-        <label for="accNewUsername">New username</label>
-        <input type="text" id="accNewUsername" placeholder="4-30 characters" minlength="4" maxlength="30" autocomplete="off" required />
-        <label for="accUsernamePassword">Current password</label>
-        <input type="password" id="accUsernamePassword" placeholder="Confirm with your password" autocomplete="current-password" required />
-        <div id="accUsernameMsg" class="hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 0.75rem;">Save New Username</button>
-      </form>
-
-      <form id="changePasswordForm">
-        <h4 class="sub-heading">Change Password</h4>
-        <label for="accOldPassword">Current password</label>
-        <input type="password" id="accOldPassword" autocomplete="current-password" required />
-        <label for="accNewPassword">New password</label>
-        <input type="password" id="accNewPassword" placeholder="At least 8 characters" minlength="8" autocomplete="new-password" required />
-        <label for="accNewPassword2">Confirm new password</label>
-        <input type="password" id="accNewPassword2" autocomplete="new-password" required />
-        <div id="accPasswordMsg" class="hidden"></div>
-        <button type="submit" class="btn btn-primary w-full" style="margin-top: 0.75rem;">Save New Password</button>
-      </form>
-
-      <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" onclick="closeModal('modalAccount')">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="/static/js/app.js?v=27"></script>
-  <script>
-    /* =====================================================================
-     * YEAR / MONTH HISTORY DROPDOWN CALENDAR (ADMIN & COLLEGE PORTALS)
-     * ===================================================================== */
-    const HISTORY_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const HISTORY_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-    const historyCalState = {
-      admin: { selectedYear: 'all', selectedMonth: 'all', viewYear: 2026 },
-      college: { selectedYear: 'all', selectedMonth: 'all', viewYear: 2026 }
-    };
-
-    function getSeededStudentRecords() {
-      return Array.from(document.querySelectorAll('#htmlSeedStudents tbody tr')).map(tr => ({
-        recordId: tr.dataset.recordId || '',
-        incidentTitle: tr.dataset.incidentTitle || '',
-        submittedAt: tr.dataset.submittedAt || '',
-        collegeCode: tr.dataset.collegeCode || '',
-        studentId: tr.dataset.studentId || '',
-        fullName: tr.dataset.fullName || '',
-        program: tr.dataset.program || '',
-        address: tr.dataset.address || '',
-        boardingHouse: tr.dataset.boardingHouse || '',
-        contact: tr.dataset.contact || '',
-        impact: tr.dataset.impact || '',
-        status: tr.dataset.status || '',
-        shelter: tr.dataset.shelter || '',
-        reliefStatus: tr.dataset.reliefStatus || '',
-        reliefItem: tr.dataset.reliefItem || '',
-        reliefDetail: tr.dataset.reliefDetail || ''
-      }));
-    }
-
-    function getAvailableHistoryPeriods() {
-      const records = getSeededStudentRecords();
-      const years = new Set([2024, 2025, 2026]);
-      const monthCounts = {};
-
-      records.forEach(r => {
-        if (!r.submittedAt || r.submittedAt.length < 7) return;
-        const y = parseInt(r.submittedAt.slice(0, 4), 10);
-        const m = parseInt(r.submittedAt.slice(5, 7), 10);
-        if (!isNaN(y) && !isNaN(m)) {
-          years.add(y);
-          const key = `${y}-${String(m).padStart(2, '0')}`;
-          monthCounts[key] = (monthCounts[key] || 0) + 1;
-        }
-      });
-
-      return {
-        years: Array.from(years).sort((a, b) => b - a),
-        monthCounts
-      };
-    }
-
-    function toggleHistoryCalendar(portal, event) {
-      if (event) event.stopPropagation();
-      const otherPortal = portal === 'admin' ? 'college' : 'admin';
-      document.getElementById(`${otherPortal}HistoryCalPopover`)?.classList.add('hidden');
-
-      const popover = document.getElementById(`${portal}HistoryCalPopover`);
-      const btn = document.getElementById(`${portal}HistoryCalBtn`);
-      if (!popover) return;
-
-      const isHidden = popover.classList.contains('hidden');
-      if (isHidden) {
-        renderHistoryCalendarPopover(portal);
-        popover.classList.remove('hidden');
-        if (btn) btn.setAttribute('aria-expanded', 'true');
-      } else {
-        popover.classList.add('hidden');
-        if (btn) btn.setAttribute('aria-expanded', 'false');
-      }
-    }
-
-    function renderHistoryCalendarPopover(portal) {
-      const popover = document.getElementById(`${portal}HistoryCalPopover`);
-      if (!popover) return;
-
-      const st = historyCalState[portal];
-      const { years, monthCounts } = getAvailableHistoryPeriods();
-      const minYear = Math.min(...years);
-      const maxYear = Math.max(...years);
-
-      const yearOptions = years.map(y =>
-        `<option value="${y}" ${y === st.viewYear ? 'selected' : ''}>${y}</option>`
-      ).join('');
-
-      const monthButtons = HISTORY_MONTH_NAMES.map((name, idx) => {
-        const mNum = idx + 1;
-        const key = `${st.viewYear}-${String(mNum).padStart(2, '0')}`;
-        const count = monthCounts[key] || 0;
-        const isActive = st.selectedYear === st.viewYear && st.selectedMonth === mNum;
-        const classes = [
-          'history-month-btn',
-          count > 0 ? 'has-data' : 'no-data',
-          isActive ? 'active' : ''
-        ].join(' ').trim();
-
-        return `<button type="button" class="${classes}" title="${HISTORY_MONTH_FULL[idx]} ${st.viewYear} (${count} record${count === 1 ? '' : 's'})" onclick="selectHistoryMonth('${portal}', ${st.viewYear}, ${mNum})">${name}</button>`;
-      }).join('');
-
-      popover.innerHTML = `
-        <div class="history-cal-header">
-          <button type="button" class="history-cal-nav-btn" ${st.viewYear <= minYear ? 'disabled' : ''} onclick="changeHistoryCalendarYear('${portal}', ${st.viewYear - 1}, event)" title="Previous Year">&lsaquo;</button>
-          <select class="history-cal-year-select" onchange="changeHistoryCalendarYear('${portal}', parseInt(this.value, 10), event)" aria-label="Select History Year">
-            ${yearOptions}
-          </select>
-          <button type="button" class="history-cal-nav-btn" ${st.viewYear >= maxYear ? 'disabled' : ''} onclick="changeHistoryCalendarYear('${portal}', ${st.viewYear + 1}, event)" title="Next Year">&rsaquo;</button>
-        </div>
-        <div class="history-cal-months">
-          ${monthButtons}
-        </div>
-        <div class="history-cal-footer">
-          <button type="button" class="history-cal-action primary" onclick="selectHistoryWholeYear('${portal}', ${st.viewYear})">Entire ${st.viewYear}</button>
-          <button type="button" class="history-cal-action" onclick="resetHistoryPeriod('${portal}')">All History</button>
-        </div>
-      `;
-    }
-
-    function changeHistoryCalendarYear(portal, newYear, event) {
-      if (event) event.stopPropagation();
-      historyCalState[portal].viewYear = newYear;
-      renderHistoryCalendarPopover(portal);
-    }
-
-    function selectHistoryMonth(portal, year, month) {
-      historyCalState[portal].selectedYear = year;
-      historyCalState[portal].selectedMonth = month;
-      historyCalState[portal].viewYear = year;
-      updateHistoryCalendarLabel(portal);
-      document.getElementById(`${portal}HistoryCalPopover`)?.classList.add('hidden');
-      applyHistoryPeriodFilter(portal);
-    }
-
-    function selectHistoryWholeYear(portal, year) {
-      historyCalState[portal].selectedYear = year;
-      historyCalState[portal].selectedMonth = 'all';
-      historyCalState[portal].viewYear = year;
-      updateHistoryCalendarLabel(portal);
-      document.getElementById(`${portal}HistoryCalPopover`)?.classList.add('hidden');
-      applyHistoryPeriodFilter(portal);
-    }
-
-    function resetHistoryPeriod(portal) {
-      historyCalState[portal].selectedYear = 'all';
-      historyCalState[portal].selectedMonth = 'all';
-      updateHistoryCalendarLabel(portal);
-      document.getElementById(`${portal}HistoryCalPopover`)?.classList.add('hidden');
-      applyHistoryPeriodFilter(portal);
-    }
-
-    function updateHistoryCalendarLabel(portal) {
-      const label = document.getElementById(`${portal}HistoryCalLabel`);
-      if (!label) return;
-      const { selectedYear, selectedMonth } = historyCalState[portal];
-      if (selectedYear === 'all') {
-        label.textContent = 'All History';
-      } else if (selectedMonth === 'all') {
-        label.textContent = `Year ${selectedYear}`;
-      } else {
-        label.textContent = `${HISTORY_MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`;
-      }
-    }
-
-    function matchesHistoryPeriod(isoDate, portal) {
-      const { selectedYear, selectedMonth } = historyCalState[portal];
-      if (selectedYear === 'all') return true;
-      if (!isoDate || isoDate.length < 7) return false;
-      const y = parseInt(isoDate.slice(0, 4), 10);
-      const m = parseInt(isoDate.slice(5, 7), 10);
-      if (y !== selectedYear) return false;
-      if (selectedMonth !== 'all' && m !== selectedMonth) return false;
-      return true;
-    }
-
-    function formatDisplayDate(isoDate) {
-      if (!isoDate) return '—';
-      const d = new Date(isoDate);
-      if (isNaN(d.getTime())) return isoDate.slice(0, 10);
-      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    }
-
-    function applyHistoryPeriodFilter(portal) {
-      const allRecords = getSeededStudentRecords();
-      const filtered = allRecords.filter(r => matchesHistoryPeriod(r.submittedAt, portal));
-
-      if (portal === 'admin') {
-        // Update Affected Student Records (#fltBody) & Consolidated Table (#summaryStudentsBody)
-        const fltBody = document.getElementById('fltBody');
-        const fltCount = document.getElementById('fltCount');
-        if (fltBody) {
-          fltBody.innerHTML = filtered.length
-            ? filtered.map(r => `
-                <tr>
-                  <td>${formatDisplayDate(r.submittedAt)}</td>
-                  <td>${r.incidentTitle}</td>
-                  <td><strong>${r.collegeCode}</strong></td>
-                  <td>${r.studentId}</td>
-                  <td>${r.fullName}</td>
-                  <td>${r.program}</td>
-                  <td>${r.address}</td>
-                  <td>${r.impact}</td>
-                  <td>${r.reliefDetail || r.reliefStatus}</td>
-                  <td>${r.status}</td>
-                </tr>
-              `).join('')
-            : `<tr><td colspan="10" class="text-muted" style="text-align:center; padding:1rem;">No student records found for this year/month selection.</td></tr>`;
-        }
-        if (fltCount) {
-          fltCount.textContent = `Showing ${filtered.length} of ${allRecords.length} records`;
-        }
-
-        const summaryBody = document.getElementById('summaryStudentsBody');
-        if (summaryBody) {
-          summaryBody.innerHTML = filtered.length
-            ? filtered.map(r => `
-                <tr>
-                  <td><strong>${r.collegeCode}</strong></td>
-                  <td>${r.studentId}</td>
-                  <td>${r.fullName}</td>
-                  <td>${r.program}</td>
-                  <td>${r.address}</td>
-                  <td>${r.boardingHouse || '—'}</td>
-                  <td>${r.contact}</td>
-                  <td>${r.impact}</td>
-                  <td>${r.status}</td>
-                  <td>${r.shelter || '—'}</td>
-                  <td><button type="button" class="btn btn-outline btn-sm" onclick="openModal('modalCase')">Inspect</button></td>
-                </tr>
-              `).join('')
-            : `<tr><td colspan="11" class="text-muted" style="text-align:center; padding:1rem;">No consolidated records for the selected period.</td></tr>`;
-        }
-
-        // Update Admin KPI Counters for the selected year/month
-        const resolvedCount = filtered.filter(r => r.status.toLowerCase() === 'resolved').length;
-        const reliefReleased = filtered.filter(r => r.reliefStatus.toLowerCase() === 'released').length;
-        const reliefRequested = filtered.filter(r => r.reliefStatus && r.reliefStatus.toLowerCase() !== 'none').length;
-        const distinctIncidents = new Set(filtered.map(r => r.incidentTitle)).size;
-
-        const elTotal = document.getElementById('kpiTotal');
-        const elRelief = document.getElementById('kpiReliefGoods');
-        const elIncidents = document.getElementById('kpiIncidents');
-        const elResolved = document.getElementById('kpiResolved');
-        if (elTotal) elTotal.textContent = filtered.length;
-        if (elRelief) elRelief.textContent = `${reliefReleased} / ${reliefRequested}`;
-        if (elIncidents) elIncidents.textContent = distinctIncidents;
-        if (elResolved) elResolved.textContent = resolvedCount;
-      } else {
-        // Filter College Portal table (#myCollegeRecordsBody)
-        const selectedEntity = document.getElementById('loginUsername')?.value || '';
-        const activeColCode = selectedEntity.startsWith('CSU-') && selectedEntity !== 'CSU-NSRC'
-          ? selectedEntity.replace('CSU-', '')
-          : '';
-        const colRecords = activeColCode
-          ? filtered.filter(r => r.collegeCode === activeColCode)
-          : filtered;
-
-        const colBody = document.getElementById('myCollegeRecordsBody');
-        if (colBody) {
-          colBody.innerHTML = colRecords.length
-            ? colRecords.map(r => `
-                <tr>
-                  <td>${r.studentId}</td>
-                  <td>${r.fullName}</td>
-                  <td>${r.program}</td>
-                  <td>${r.address}</td>
-                  <td>${r.boardingHouse || '—'}</td>
-                  <td>${r.contact}</td>
-                  <td>${r.impact}</td>
-                  <td>${r.status}</td>
-                  <td>${r.shelter || '—'}</td>
-                  <td><button type="button" class="btn btn-outline btn-sm" onclick="openModal('modalEditStudent')">Edit</button></td>
-                </tr>
-              `).join('')
-            : `<tr><td colspan="10" class="text-muted" style="text-align:center; padding:1rem;">No college records found for this year/month selection.</td></tr>`;
-        }
-      }
-    }
-
-    window.addEventListener('click', (e) => {
-      if (!e.target.closest('.history-cal-wrap')) {
-        document.getElementById('adminHistoryCalPopover')?.classList.add('hidden');
-        document.getElementById('collegeHistoryCalPopover')?.classList.add('hidden');
-      }
-      if (!e.target.closest('.generate-summary-wrap')) {
-        document.getElementById('colSummaryDropdown')?.classList.add('hidden');
-      }
-    });
-
-    /* =====================================================================
-     * AUTOMATIC SUMMARY EXPORT (PDF & CSV) FOR COLLEGE PORTAL
-     * ===================================================================== */
-    function toggleCollegeSummaryMenu(event) {
-      if (event) event.stopPropagation();
-      const menu = document.getElementById('colSummaryDropdown');
-      if (menu) menu.classList.toggle('hidden');
-    }
-
-    function getCollegeAutomaticSummaryData() {
-      const collegeTitle = document.getElementById('colPortalTitle')?.innerText.trim() || 'College Focal Portal';
-      const eventSelect = document.getElementById('colIncidentSelect');
-      const activeEvent = eventSelect && eventSelect.selectedIndex >= 0
-        ? eventSelect.options[eventSelect.selectedIndex].text.trim()
-        : 'All Events';
-      const historyPeriod = document.getElementById('collegeHistoryCalLabel')?.innerText.trim() || 'All History';
-
-      const totalAffected = document.getElementById('myColTotal')?.innerText.trim() || '0';
-      const reliefGoods = document.getElementById('myColReliefGoods')?.innerText.trim() || '0 / 0';
-      const evacuationCount = document.getElementById('myColEvacuation')?.innerText.trim() || '0';
-      const resolvedCount = document.getElementById('myColResolved')?.innerText.trim() || '0';
-
-      const rows = Array.from(document.querySelectorAll('#myCollegeRecordsBody tr'))
-        .filter(tr => tr.style.display !== 'none' && tr.querySelectorAll('td').length >= 9);
-
-      const records = rows.map(tr => {
-        const cells = tr.querySelectorAll('td');
-        return {
-          studentId: cells[0]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          fullName: cells[1]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          program: cells[2]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          address: cells[3]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          boardingHouse: cells[4]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          contact: cells[5]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          impact: cells[6]?.innerText.replace(/\s+/g, ' ').trim() || '',
-          status: cells[7]?.innerText.replace(/[•\u2022]/g, '').replace(/\s+/g, ' ').trim() || '',
-          shelter: cells[8]?.innerText.replace(/\s+/g, ' ').trim() || ''
-        };
-      });
-
-      const displacedCount = records.filter(r => r.impact.toLowerCase().includes('displaced')).length;
-      const strandedCount = records.filter(r => r.impact.toLowerCase().includes('stranded')).length;
-
-      return {
-        collegeTitle,
-        activeEvent,
-        historyPeriod,
-        generatedAt: new Date().toLocaleString(),
-        kpis: {
-          totalAffected,
-          reliefGoods,
-          evacuationCount,
-          resolvedCount,
-          exportedRecords: records.length,
-          displacedCount,
-          strandedCount
-        },
-        records
-      };
-    }
-
-    function exportCollegeSummaryCSV() {
-      document.getElementById('colSummaryDropdown')?.classList.add('hidden');
-      const { collegeTitle, activeEvent, historyPeriod, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
-      const lines = [];
-
-      lines.push(['CSU NSRC — SUBMITTED COLLEGE RECORDS SUMMARY REPORT']);
-      lines.push(['College / Portal', `"${collegeTitle.replace(/"/g, '""')}"`]);
-      lines.push(['Active Incident Event', `"${activeEvent.replace(/"/g, '""')}"`]);
-      lines.push(['History Period Filter', `"${historyPeriod.replace(/"/g, '""')}"`]);
-      lines.push(['Generated At', `"${generatedAt}"`]);
-      lines.push(['Total Students Affected', kpis.totalAffected]);
-      lines.push(['Relief Goods (Released / Requests)', `"${kpis.reliefGoods}"`]);
-      lines.push(['Evacuation Count', kpis.evacuationCount]);
-      lines.push(['Resolved Reports', kpis.resolvedCount]);
-      lines.push(['Records Included in Export', kpis.exportedRecords]);
-      lines.push(['Displaced Students (in view)', kpis.displacedCount]);
-      lines.push(['Stranded Students (in view)', kpis.strandedCount]);
-      lines.push([]);
-
-      const headers = ['Student ID', 'Full Name', 'Program', 'Address', 'Boarding House', 'Contact', 'Impact', 'NSRC Status', 'Shelter'];
-      lines.push(headers.join(','));
-
-      records.forEach(r => {
-        const row = [
-          r.studentId, r.fullName, r.program, r.address,
-          r.boardingHouse, r.contact, r.impact, r.status, r.shelter
-        ].map(val => `"${String(val).replace(/"/g, '""')}"`);
-        lines.push(row.join(','));
-      });
-
-      const csvContent = '\uFEFF' + lines.join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-
-      const safeCollege = collegeTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || 'College';
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `CSU_NSRC_${safeCollege}_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    }
-
-    function exportCollegeSummaryPDF() {
-      document.getElementById('colSummaryDropdown')?.classList.add('hidden');
-      if (!window.jspdf || !window.jspdf.jsPDF) {
-        alert('PDF generator library is still loading. Please try again in a moment.');
-        return;
-      }
-
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-      const { collegeTitle, activeEvent, historyPeriod, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
-
-      doc.setFontSize(15);
-      doc.setTextColor(20, 83, 45);
-      doc.text(`CSU NSRC — ${collegeTitle} Summary Report`, 40, 40);
-
-      doc.setFontSize(9.5);
-      doc.setTextColor(80);
-      doc.text(`Active Event: ${activeEvent}   |   Period: ${historyPeriod}   |   Generated: ${generatedAt}`, 40, 56);
-
-      doc.autoTable({
-        startY: 68,
-        head: [[
-          'Students Affected',
-          'Relief Goods (Rel/Req)',
-          'Evacuation',
-          'Resolved',
-          'Exported Rows',
-          'Displaced',
-          'Stranded'
-        ]],
-        body: [[
-          kpis.totalAffected,
-          kpis.reliefGoods,
-          kpis.evacuationCount,
-          kpis.resolvedCount,
-          kpis.exportedRecords,
-          kpis.displacedCount,
-          kpis.strandedCount
-        ]],
-        theme: 'grid',
-        headStyles: { fillColor: [243, 244, 246], textColor: [31, 41, 55], fontStyle: 'bold', fontSize: 8.5 },
-        bodyStyles: { fontSize: 10, fontStyle: 'bold', textColor: [20, 83, 45] },
-        margin: { left: 40, right: 40 }
-      });
-
-      doc.autoTable({
-        startY: doc.lastAutoTable.finalY + 14,
-        head: [['Student ID', 'Full Name', 'Program', 'Address', 'Boarding House', 'Contact', 'Impact', 'NSRC Status', 'Shelter']],
-        body: records.length > 0
-          ? records.map(r => [
-              r.studentId, r.fullName, r.program, r.address,
-              r.boardingHouse, r.contact, r.impact, r.status, r.shelter
-            ])
-          : [['—', 'No matching student records in current view', '', '', '', '', '', '', '']],
-        styles: { fontSize: 8, cellPadding: 5, overflow: 'linebreak' },
-        headStyles: { fillColor: [20, 83, 45], textColor: 255, fontStyle: 'bold' },
-        alternateRowStyles: { fillColor: [249, 250, 251] },
-        margin: { left: 40, right: 40 }
-      });
-
-      const safeCollege = collegeTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || 'College';
-      doc.save(`CSU_NSRC_${safeCollege}_Summary_${new Date().toISOString().slice(0, 10)}.pdf`);
-    }
-  </script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
