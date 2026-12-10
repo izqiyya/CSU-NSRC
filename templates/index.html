@@ -509,6 +509,7 @@
                     <th>Arrived at NSRC Office</th>
                     <th>Date &amp; Time Listed</th>
                     <th>Expiration Date (Admin Set)</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody id="inventoryTableBody">
@@ -623,6 +624,34 @@
                   </tr>
                 </thead>
                 <tbody id="outgoingReleasesBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2>Archived Stock On Hand Records</h2>
+                <p class="text-muted text-sm">Depleted (0 stock on hand) relief items stored for historical auditing and inventory tracking.</p>
+              </div>
+              <span id="archivedInvCount" class="badge badge-closed">0 Archived</span>
+            </div>
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Relief Item</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th>Stock On Hand</th>
+                    <th>Total Received</th>
+                    <th>Total Released</th>
+                    <th>Arrived / Expiration</th>
+                    <th>Archived Info</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="archivedInventoryTableBody"></tbody>
               </table>
             </div>
           </section>
@@ -1470,5 +1499,37 @@
   </div>
 
   <script src="/static/js/app.js?v=23"></script>
+
+  <!-- MODAL: REMOVE / ARCHIVE RELIEF ITEM -->
+  <div id="modalRemoveItem" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="removeItemModalTitle">Remove Relief Item</h3>
+        <button class="close-btn" onclick="closeModal('modalRemoveItem')">&times;</button>
+      </div>
+      <div id="removeItemSummary" class="summary-box"></div>
+      <div id="removeItemError" class="error-box hidden"></div>
+
+      <div id="archiveOptionBox" style="border:1px solid var(--border); border-radius:var(--radius-sm); padding:0.85rem; margin-bottom:0.85rem; background:var(--surface-alt);">
+        <strong style="display:block; margin-bottom:0.25rem;">Option 1: Store in Archive (Recommended for Depleted Stock)</strong>
+        <p class="text-sm text-muted" style="margin:0 0 0.65rem;">Available when Stock on Hand is <strong>0</strong>. Preserves the item's received/released history and stock-on-hand record in the Archived table.</p>
+        <div class="form-group" style="margin-bottom:0.65rem;">
+          <label for="archiveReasonInput">Archive Note (Optional)</label>
+          <input type="text" id="archiveReasonInput" placeholder="e.g., Fully distributed during Typhoon response" />
+        </div>
+        <button type="button" id="btnConfirmArchive" class="btn btn-primary">Archive Stock Record</button>
+      </div>
+
+      <div style="border:1px solid #fecaca; border-radius:var(--radius-sm); padding:0.85rem; background:#fef2f2;">
+        <strong style="display:block; color:#991b1b; margin-bottom:0.25rem;">Option 2: Permanently Delete (Typo / Input Error Only)</strong>
+        <p class="text-sm" style="color:#7f1d1d; margin:0 0 0.65rem;">Use this only if the item was entered by mistake or contains a typo. This permanently erases the item and cannot be undone.</p>
+        <button type="button" id="btnConfirmPermDelete" class="btn btn-sm" style="background:#dc2626; color:#fff; border:none;">Permanently Delete Item</button>
+      </div>
+
+      <div class="modal-footer" style="margin-top:0.85rem;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('modalRemoveItem')">Cancel</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

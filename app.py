@@ -247,6 +247,8 @@ def init_db():
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS date_arrived DATE NULL;",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS inputted_by TEXT NULL;",
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP NULL;",
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS archived_reason TEXT NULL;",
     ]
 
     for stmt in schema_statements:
@@ -778,8 +780,10 @@ def get_dashboard(incident_id):
         FROM inventory_items i
         ORDER BY i.category, i.item_name
     """)
-    inventory = cur.fetchall()
-    for item in inventory:
+    all_inventory = cur.fetchall()
+    inventory = []
+    archived_inventory = []
+    for item in all_inventory:
         if item.get("expiration_date"):
             item["expiration_date"] = item["expiration_date"].isoformat()
         if item.get("date_arrived"):
@@ -792,6 +796,12 @@ def get_dashboard(incident_id):
             item["last_received_at"] = item["last_received_at"].isoformat()
         if item.get("last_released_at") and hasattr(item["last_released_at"], "isoformat"):
             item["last_released_at"] = item["last_released_at"].isoformat()
+        if item.get("archived_at"):
+            if hasattr(item["archived_at"], "isoformat"):
+                item["archived_at"] = item["archived_at"].isoformat()
+            archived_inventory.append(item)
+        else:
+            inventory.append(item)
 
     cur.execute("SELECT * FROM partner_institutions ORDER BY institution_name")
     partners = cur.fetchall()
@@ -813,6 +823,7 @@ def get_dashboard(incident_id):
         "students": students,
         "evacuation_centers": centers,
         "inventory": inventory,
+        "archived_inventory": archived_inventory,
         "partners": partners,
         "transactions": transactions,
     })
@@ -1167,6 +1178,69 @@ def update_item_expiration(item_id):
     db.commit()
     db.close()
     return jsonify({"message": "Expiration date updated.", "expiration_date": exp_date})
+
+
+@app.route("/api/inventory/<int:item_id>/archive", methods=["PATCH"])
+@login_required
+@admin_required
+def archive_inventory_item(item_id):
+    data = request.json or {}
+    reason = (data.get("reason") or "").strip() or "Zero stock on hand — moved to archive"
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT quantity_on_hand FROM inventory_items WHERE item_id = %s", (item_id,))
+    item = cur.fetchone()
+    if not item:
+        db.close()
+        return jsonify({"error": "Inventory item not found."}), 404
+    if int(item["quantity_on_hand"] or 0) > 0:
+        db.close()
+        return jsonify({"error": "Only items with 0 stock on hand can be archived. For typos or mistakes, use Permanent Delete."}), 400
+
+    cur.execute("""
+        UPDATE inventory_items
+        SET archived_at = CURRENT_TIMESTAMP,
+            archived_reason = %s
+        WHERE item_id = %s
+    """, (reason, item_id))
+    db.commit()
+    db.close()
+    return jsonify({"message": "Item stock record moved to archive."})
+
+
+@app.route("/api/inventory/<int:item_id>/restore", methods=["PATCH"])
+@login_required
+@admin_required
+def restore_inventory_item(item_id):
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("""
+        UPDATE inventory_items
+        SET archived_at = NULL,
+            archived_reason = NULL
+        WHERE item_id = %s
+    """, (item_id,))
+    db.commit()
+    db.close()
+    return jsonify({"message": "Item restored to active inventory."})
+
+
+@app.route("/api/inventory/<int:item_id>", methods=["DELETE"])
+@login_required
+@admin_required
+def delete_inventory_item(item_id):
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT item_id FROM inventory_items WHERE item_id = %s", (item_id,))
+    if not cur.fetchone():
+        db.close()
+        return jsonify({"error": "Inventory item not found."}), 404
+
+    cur.execute("DELETE FROM relief_transactions WHERE item_id = %s", (item_id,))
+    cur.execute("DELETE FROM inventory_items WHERE item_id = %s", (item_id,))
+    db.commit()
+    db.close()
+    return jsonify({"message": "Erroneous relief item permanently deleted."})
 
 
 @app.route("/api/inventory/transactions", methods=["POST"])
