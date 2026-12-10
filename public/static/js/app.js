@@ -336,6 +336,16 @@ async function closeIncidentById(incidentId) {
 }
 
 
+async function deleteIncidentById(incidentId) {
+  if (!confirm("Permanently delete this incident and its linked records?")) return;
+  const res = await fetch(`/api/incidents/${incidentId}`, { method: "DELETE" });
+  if (res.ok) {
+    if (activeIncidentId === incidentId) activeIncidentId = null;
+    await loadIncidents();
+  }
+}
+
+
 // --- Refresh Dashboard Data ---
 async function refreshDashboard() {
   const res = await fetch(`/api/dashboard/${activeIncidentId || 0}`);
@@ -709,6 +719,7 @@ function renderIncidentsRecordsView() {
                 ? `<button class="btn btn-ghost btn-sm" onclick="closeIncidentById(${inc.incident_id})">Close Event</button>`
                 : ""
             }
+            <button class="btn btn-ghost btn-sm" style="color:#b91c1c;" onclick="deleteIncidentById(${inc.incident_id})">Delete</button>
           </div>
         </td>
       </tr>`
@@ -2897,7 +2908,7 @@ function exportAftermathReport(incidentId) {
   // - Calamities (Recent & Past): OUTSIDE CSU Campus (Across Maharlika Hwy / Brgy. Ampayon Puroks)
   const ZONE_COORDS = {
     // Outside CSU Campus (Across Maharlika Highway / Brgy. Ampayon)
-    "Fire in front CHED": [8.9537, 125.5988],            // Across AH26 / Maharlika Hwy in front of CHED Caraga (Purok 1–3)
+    "Ampayon Highway Boarding House Fire": [8.9558, 125.6002], // East across Maharlika Hwy (Outside CSU)
     "Ampayon Flood": [8.9596, 125.6018],                 // Purok 5–8 Low-Lying & Creekside Residential Zone (Outside CSU)
     "CSU Incident": [8.9522, 125.5956],                  // Off-Campus Student Boarding Zone, South Ampayon Perimeter
     "August 2025 Monsoon Surge": [8.9612, 125.5995],     // Northern Brgy. Ampayon / Tiniwisan Boundary
@@ -2959,20 +2970,20 @@ function exportAftermathReport(incidentId) {
 
     const pins = [];
 
-    // 1. Recent / Active Incident: Fire in front CHED (Outside CSU, across Maharlika Hwy)
-    const chedList = byTitle["Fire in front CHED"] || [];
+    // 1. Recent / Active Incident: Ampayon Highway Boarding House Fire (Outside CSU, East of Maharlika Hwy)
+    const fireList = byTitle["Ampayon Highway Boarding House Fire"] || [];
     pins.push({
-      id: "pin-ched-fire",
+      id: "pin-ampayon-fire",
       kind: "recent",
       badgeText: "Active",
-      title: "Fire in front CHED",
-      subtitle: "Purok 1–3, Brgy. Ampayon (Across CHED Caraga, Outside CSU)",
+      title: "Ampayon Highway Boarding House Fire",
+      subtitle: "Purok 2–3 Commercial & Boarding Strip, Brgy. Ampayon (Outside CSU)",
       date: "Dec 9–10, 2026",
-      coords: ZONE_COORDS["Fire in front CHED"],
+      coords: ZONE_COORDS["Ampayon Highway Boarding House Fire"],
       radiusMeters: 85,
-      affectedCount: chedList.length,
-      colleges: [...new Set(chedList.map((r) => r.college_code))].join(", ") || "CCIS, CEGS, CHASS, COFES",
-      notes: "Active boarding house fire monitoring zone across Maharlika Highway in front of CHED Caraga."
+      affectedCount: fireList.length,
+      colleges: [...new Set(fireList.map((r) => r.college_code))].join(", ") || "CCIS, CEGS, CHASS, COFES",
+      notes: "Active boarding house fire response zone east of Maharlika Highway, outside CSU Main Campus."
     });
 
     // 2. Past Incident: Ampayon Flood (Outside CSU, Purok 5–8 Creekside)

@@ -285,6 +285,11 @@ def init_db():
             users,
         )
 
+    cur.execute("DELETE FROM action_logs WHERE record_id IN (SELECT record_id FROM affected_students WHERE incident_id IN (SELECT incident_id FROM incidents WHERE LOWER(title) = 'fire in front ched'))")
+    cur.execute("DELETE FROM relief_transactions WHERE incident_id IN (SELECT incident_id FROM incidents WHERE LOWER(title) = 'fire in front ched')")
+    cur.execute("DELETE FROM affected_students WHERE incident_id IN (SELECT incident_id FROM incidents WHERE LOWER(title) = 'fire in front ched')")
+    cur.execute("DELETE FROM incidents WHERE LOWER(title) = 'fire in front ched'")
+
     db.commit()
     db.close()
 
@@ -701,6 +706,20 @@ def close_incident(incident_id):
     db.commit()
     db.close()
     return jsonify({"message": "Incident marked as Closed."})
+
+
+@app.route("/api/incidents/<int:incident_id>", methods=["DELETE"])
+@login_required
+@admin_required
+def delete_incident(incident_id):
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("DELETE FROM relief_transactions WHERE incident_id = %s", (incident_id,))
+    cur.execute("DELETE FROM affected_students WHERE incident_id = %s", (incident_id,))
+    cur.execute("DELETE FROM incidents WHERE incident_id = %s", (incident_id,))
+    db.commit()
+    db.close()
+    return jsonify({"message": "Incident deleted."})
 
 
 @app.route("/api/dashboard/<int:incident_id>", methods=["GET"])
