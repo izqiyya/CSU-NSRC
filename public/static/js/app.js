@@ -1119,8 +1119,33 @@ document.getElementById("collegeDirectStudentForm").addEventListener("submit", a
 // MODALS & SHARED ACTIONS
 // =========================================================================
 function openModal(id) {
+  if (id === "modalItem" && window.prepareItemModal) window.prepareItemModal();
   document.getElementById(id).classList.remove("hidden");
 }
+
+// --- Add Relief Item: arrival date follows today's date in Philippine Time ---
+(function setupItemArrivalDate() {
+  const phtToday = () => toPhtYmd(new Date().toISOString());
+
+  function sync(resetValue) {
+    const arrived = document.getElementById("itemArrivedDate");
+    const exp = document.getElementById("itemExpDate");
+    if (!arrived) return;
+    const today = phtToday();
+    arrived.min = today;                                            // earlier days are greyed out and cannot be chosen
+    if (resetValue || !arrived.value || arrived.value < today) arrived.value = today;
+    if (exp) {
+      exp.min = arrived.value;
+      if (exp.value && exp.value < arrived.value) exp.value = "";
+    }
+  }
+  window.prepareItemModal = () => sync(true);
+  // keeps the minimum correct if the form stays open past midnight
+  setInterval(() => {
+    const modal = document.getElementById("modalItem");
+    if (modal && !modal.classList.contains("hidden")) sync(false);
+  }, 30000);
+})();
 function closeModal(id) {
   document.getElementById(id).classList.add("hidden");
 }
@@ -1362,6 +1387,17 @@ document.getElementById("centerForm").addEventListener("submit", async (e) => {
 document.getElementById("itemForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const payload = Object.fromEntries(new FormData(e.target).entries());
+  const todayPht = toPhtYmd(new Date().toISOString());
+  if (payload.date_arrived && payload.date_arrived < todayPht) {
+    alert("Arrival date cannot be in the past. Please choose today or a later date.");
+    document.getElementById("itemArrivedDate").value = todayPht;
+    return;
+  }
+  if (!(Number(payload.quantity_on_hand) >= 0)) {
+    alert("Please enter the stock on hand (0 or more).");
+    return;
+  }
+  payload.incident_id = activeIncidentId;   // lets the server log the starting stock as a received entry
   if (payload.date_arrived && payload.expiration_date && payload.expiration_date < payload.date_arrived) {
     alert("Expiration date cannot be earlier than the date arrived in the NSRC office.");
     return;

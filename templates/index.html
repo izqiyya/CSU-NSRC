@@ -1352,12 +1352,17 @@
         <input type="text" name="unit" placeholder="e.g., packs, bottles, boxes, kits" required />
 
 
+        <label>Stock on Hand (Initial Quantity) *</label>
+        <input type="number" id="itemStockOnHand" name="quantity_on_hand" min="0" step="1" placeholder="Units currently on hand (e.g., 150)" required />
+
+
         <label>Low-Stock Alert Threshold *</label>
         <input type="number" name="reorder_threshold" min="1" placeholder="Enter Alert Threshold" required />
 
 
         <label>Date Arrived in NSRC Office *</label>
         <input type="date" id="itemArrivedDate" name="date_arrived" required oninput="document.getElementById('itemExpDate').min = this.value" />
+        <p class="text-sm text-muted" style="margin: 0.25rem 0 0;">Today's date is filled in automatically. Earlier dates cannot be selected.</p>
 
 
         <label>Expiration Date (Set by Central Admin — Optional)</label>
@@ -1451,6 +1456,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=21"></script>
+  <script src="/static/js/app.js?v=22"></script>
 </body>
 </html>

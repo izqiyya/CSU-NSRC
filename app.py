@@ -3,6 +3,7 @@ import hmac
 import io
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import urlparse, unquote
 from flask import Flask, jsonify, render_template, request, Response, session
@@ -1062,14 +1063,27 @@ def add_partner():
     return jsonify({"message": "Partner institution registered.", "partner_id": partner_id}), 201
 
 
+def _today_pht():
+    """Today's date in Philippine Time (UTC+8), independent of the server's own timezone."""
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
 @app.route("/api/inventory", methods=["POST"])
 @login_required
 @admin_required
 def add_inventory_item():
     data = request.json or {}
-    date_arrived = (data.get("date_arrived") or "").strip() or None
+    today = _today_pht()
+    date_arrived = (data.get("date_arrived") or "").strip() or today
     exp_date = (data.get("expiration_date") or "").strip() or None
-    initial_qty = max(0, int(data.get("quantity_on_hand") or 0))
+    try:
+        initial_qty = int(data.get("quantity_on_hand") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Stock on hand must be a whole number."}), 400
+    if initial_qty < 0:
+        return jsonify({"error": "Stock on hand cannot be negative."}), 400
+    if date_arrived < today:
+        return jsonify({"error": "Arrival date cannot be in the past. Choose today or a later date."}), 400
     incident_id = data.get("incident_id")
     inputted_by = session.get("username") or "CSU-NSRC"
 
