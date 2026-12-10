@@ -1,4 +1,4 @@
-import csv
+import csv 
 import hmac
 import io
 import os
@@ -145,15 +145,8 @@ def init_db():
             title TEXT NOT NULL,
             hazard_type TEXT NOT NULL,
             incident_date TEXT,
-            location_name TEXT DEFAULT '',
-            latitude DOUBLE PRECISION NULL,
-            longitude DOUBLE PRECISION NULL,
             status TEXT DEFAULT 'Active' CHECK(status IN ('Active', 'Closed'))
         );
-        ",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS location_name TEXT DEFAULT '';",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION NULL;",
-        "ALTER TABLE incidents ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION NULL;
         """,
         """
         CREATE TABLE IF NOT EXISTS evacuation_centers (
@@ -678,25 +671,13 @@ def handle_incidents():
             db.close()
             return jsonify({"error": "Only CSU NSRC Admin can declare incidents."}), 403
         data = request.json
-        lat_raw = data.get("latitude")
-        lng_raw = data.get("longitude")
-        latitude = float(lat_raw) if lat_raw not in (None, "") else None
-        longitude = float(lng_raw) if lng_raw not in (None, "") else None
-
         cur.execute(
             """
-            INSERT INTO incidents (title, hazard_type, incident_date, location_name, latitude, longitude, status)
-            VALUES (%s, %s, %s, %s, %s, %s, 'Active')
+            INSERT INTO incidents (title, hazard_type, incident_date, status)
+            VALUES (%s, %s, %s, 'Active')
             RETURNING incident_id
             """,
-            (
-                data["title"].strip(),
-                data["hazard_type"],
-                data.get("incident_date", "").strip(),
-                data.get("location_name", "").strip(),
-                latitude,
-                longitude,
-            ),
+            (data["title"].strip(), data["hazard_type"], data.get("incident_date", "").strip()),
         )
         new_id = cur.fetchone()["incident_id"]
         db.commit()
