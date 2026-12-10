@@ -869,6 +869,7 @@
                   <tr>
                     <th>Incident Title</th>
                     <th>Hazard Type</th>
+                    <th>Exact Location</th>
                     <th>Incident Date / Info</th>
                     <th>Affected Students</th>
                     <th>Status</th>
@@ -1496,7 +1497,7 @@
 
   <!-- MODAL 4: RECORD NEW INCIDENT -->
   <div id="modalIncident" class="modal hidden">
-    <div class="modal-content">
+    <div class="modal-content modal-content-lg">
       <div class="modal-header">
         <h3>Record New Calamity / Incident</h3>
         <button class="close-btn" onclick="closeModal('modalIncident')">&times;</button>
@@ -1505,21 +1506,54 @@
         <label>Incident Title *</label>
         <input type="text" name="title" placeholder="Enter Calamity or Incident Name" required />
 
+        <div class="form-row-2">
+          <div>
+            <label>Hazard Type *</label>
+            <select name="hazard_type" required>
+              <option value="" disabled selected>-- Select Hazard Type --</option>
+              <option value="Typhoon">Typhoon</option>
+              <option value="Flash Flood">Flash Flood</option>
+              <option value="Fire">Fire</option>
+              <option value="Earthquake">Earthquake</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label>Incident Date / Period (Optional)</label>
+            <input type="text" name="incident_date" placeholder="Enter Date or Period" />
+          </div>
+        </div>
 
-        <label>Hazard Type *</label>
-        <select name="hazard_type" required>
-          <option value="" disabled selected>-- Select Hazard Type --</option>
-          <option value="Typhoon">Typhoon</option>
-          <option value="Flash Flood">Flash Flood</option>
-          <option value="Fire">Fire</option>
-          <option value="Earthquake">Earthquake</option>
-          <option value="Other">Other</option>
-        </select>
+        <label>Exact Incident Location (Purok / Street / Landmark) *</label>
+        <div class="location-input-row">
+          <input
+            type="text"
+            id="incidentLocationName"
+            name="location_name"
+            placeholder="e.g., Purok 3 Boarding Strip, Brgy. Ampayon"
+            required
+          />
+          <button type="button" id="btnUseMyLocation" class="btn btn-outline btn-sm" title="Use device GPS">
+            📍 Current GPS
+          </button>
+        </div>
 
-
-        <label>Incident Date / Period (Optional)</label>
-        <input type="text" name="incident_date" placeholder="Enter Date or Period" />
-
+        <div class="incident-picker-wrap">
+          <div class="picker-hint">
+            Click on the map or drag the marker to pin the exact incident coordinates:
+          </div>
+          <div id="incidentLocationPickerMap"></div>
+          <div class="coord-fields">
+            <div>
+              <label for="incidentLat">Latitude *</label>
+              <input type="number" step="any" id="incidentLat" name="latitude" placeholder="8.956500" required />
+            </div>
+            <div>
+              <label for="incidentLng">Longitude *</label>
+              <input type="number" step="any" id="incidentLng" name="longitude" placeholder="125.596800" required />
+            </div>
+          </div>
+        </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" onclick="closeModal('modalIncident')">Cancel</button>

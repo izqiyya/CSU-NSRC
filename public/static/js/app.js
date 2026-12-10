@@ -714,17 +714,23 @@ function renderReliefGoodsView() {
 function renderIncidentsRecordsView() {
   const tbody = document.getElementById("incidentsTableBody");
   if (allIncidents.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="text-muted">No calamity or incident events recorded yet. Click "+ Record New Incident" to create one.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="text-muted">No calamity or incident events recorded yet. Click "+ Record New Incident" to create one.</td></tr>`;
     return;
   }
 
-
   tbody.innerHTML = allIncidents
-    .map(
-      (inc) => `
+    .map((inc) => {
+      const hasCoords = inc.latitude != null && inc.longitude != null;
+      const coordText = hasCoords ? `${Number(inc.latitude).toFixed(5)}, ${Number(inc.longitude).toFixed(5)}` : "";
+      const locHtml = inc.location_name
+        ? `<div>${inc.location_name}</div>${coordText ? `<small class="text-muted">${coordText}</small>` : ""}`
+        : coordText || "—";
+
+      return `
       <tr>
         <td><strong>${inc.title}</strong></td>
         <td>${inc.hazard_type}</td>
+        <td>${locHtml}</td>
         <td>${inc.incident_date || "—"}</td>
         <td><strong>${inc.student_count}</strong></td>
         <td><span class="badge ${inc.status === "Active" ? "badge-active" : "badge-closed"}">${inc.status}</span></td>
@@ -740,8 +746,8 @@ function renderIncidentsRecordsView() {
             <button class="btn btn-ghost btn-sm" style="color:#b91c1c;" onclick="deleteIncidentById(${inc.incident_id})">Delete</button>
           </div>
         </td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
 }
 
@@ -1187,9 +1193,96 @@ document.getElementById("collegeDirectStudentForm").addEventListener("submit", a
 // =========================================================================
 // MODALS & SHARED ACTIONS
 // =========================================================================
+let incidentPickerMap = null;
+let incidentPickerMarker = null;
+const AMPAYON_PICKER_DEFAULT = [8.9565, 125.5968];
+
+function setIncidentPickerCoords(lat, lng, recenter = false) {
+  const latEl = document.getElementById("incidentLat");
+  const lngEl = document.getElementById("incidentLng");
+  if (!latEl || !lngEl) return;
+
+  const fixedLat = Number(lat).toFixed(6);
+  const fixedLng = Number(lng).toFixed(6);
+  latEl.value = fixedLat;
+  lngEl.value = fixedLng;
+
+  if (incidentPickerMarker) {
+    incidentPickerMarker.setLatLng([Number(fixedLat), Number(fixedLng)]);
+  }
+  if (incidentPickerMap && recenter) {
+    incidentPickerMap.setView([Number(fixedLat), Number(fixedLng)], 16);
+  }
+}
+
+function initIncidentLocationPicker() {
+  const mapEl = document.getElementById("incidentLocationPickerMap");
+  if (!mapEl || typeof L === "undefined") return;
+
+  if (!incidentPickerMap) {
+    incidentPickerMap = L.map(mapEl).setView(AMPAYON_PICKER_DEFAULT, 15);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(incidentPickerMap);
+
+    incidentPickerMarker = L.marker(AMPAYON_PICKER_DEFAULT, { draggable: true }).addTo(incidentPickerMap);
+
+    incidentPickerMap.on("click", (e) => {
+      setIncidentPickerCoords(e.latlng.lat, e.latlng.lng, false);
+    });
+
+    incidentPickerMarker.on("dragend", () => {
+      const pos = incidentPickerMarker.getLatLng();
+      setIncidentPickerCoords(pos.lat, pos.lng, false);
+    });
+
+    ["incidentLat", "incidentLng"].forEach((fieldId) => {
+      const input = document.getElementById(fieldId);
+      if (input) {
+        input.addEventListener("change", () => {
+          const lat = parseFloat(document.getElementById("incidentLat").value);
+          const lng = parseFloat(document.getElementById("incidentLng").value);
+          if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+            setIncidentPickerCoords(lat, lng, true);
+          }
+        });
+      }
+    });
+
+    const gpsBtn = document.getElementById("btnUseMyLocation");
+    if (gpsBtn) {
+      gpsBtn.addEventListener("click", () => {
+        if (!navigator.geolocation) {
+          alert("Geolocation is not supported by your browser.");
+          return;
+        }
+        gpsBtn.disabled = true;
+        gpsBtn.textContent = "Locating...";
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            setIncidentPickerCoords(pos.coords.latitude, pos.coords.longitude, true);
+            gpsBtn.disabled = false;
+            gpsBtn.textContent = "📍 Current GPS";
+          },
+          () => {
+            alert("Unable to retrieve current GPS coordinates. Click on the map to set the location.");
+            gpsBtn.disabled = false;
+            gpsBtn.textContent = "📍 Current GPS";
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      });
+    }
+  }
+
+  setIncidentPickerCoords(AMPAYON_PICKER_DEFAULT[0], AMPAYON_PICKER_DEFAULT[1], true);
+  setTimeout(() => incidentPickerMap.invalidateSize(), 150);
+}
+
 function openModal(id) {
   if (id === "modalItem" && window.prepareItemModal) window.prepareItemModal();
   document.getElementById(id).classList.remove("hidden");
+  if (id === "modalIncident") initIncidentLocationPicker();
 }
 
 // --- Add Relief Item: arrival date follows today's date in Philippine Time ---
@@ -1432,6 +1525,9 @@ document.getElementById("incidentForm").addEventListener("submit", async (e) => 
     e.target.reset();
     closeModal("modalIncident");
     await loadIncidents();
+    if (window.renderAmpayonRadarMap) {
+      window.renderAmpayonRadarMap();
+    }
   }
 });
 
@@ -3113,24 +3209,28 @@ function exportAftermathReport(incidentId) {
       }
     });
 
-    // Include any newly recorded incidents created by Admin (placed OUTSIDE CSU campus)
+    // Include any newly recorded incidents created by Admin (using exact pinned coordinates when provided)
     (allIncidents || []).forEach((inc, idx) => {
       const exists = pins.some((p) => p.title.toLowerCase() === inc.title.trim().toLowerCase());
       if (!exists) {
         const isRecent = inc.status === "Active";
+        const hasExactCoords = inc.latitude != null && inc.longitude != null;
         const fallback = OFF_CAMPUS_FALLBACK_COORDS[idx % OFF_CAMPUS_FALLBACK_COORDS.length];
+        const coords = hasExactCoords ? [Number(inc.latitude), Number(inc.longitude)] : fallback;
+        const locationLabel = inc.location_name || `${inc.hazard_type} · Off-Campus Brgy. Ampayon Sector`;
+
         pins.push({
           id: `pin-inc-${inc.incident_id}`,
           kind: isRecent ? "recent" : "past",
           badgeText: isRecent ? "Active" : "Past",
           title: inc.title,
-          subtitle: `${inc.hazard_type} · Off-Campus Brgy. Ampayon Sector`,
+          subtitle: locationLabel,
           date: inc.incident_date || "Recorded Event",
-          coords: fallback,
+          coords,
           radiusMeters: 90,
           affectedCount: inc.student_count || 0,
           colleges: "CSU NSRC Monitored",
-          notes: `${inc.hazard_type} incident logged outside CSU campus in Brgy. Ampayon.`
+          notes: `${inc.hazard_type} incident pinned at ${locationLabel}${hasExactCoords ? ` (${coords[0].toFixed(5)}, ${coords[1].toFixed(5)})` : ""}.`
         });
       }
     });
