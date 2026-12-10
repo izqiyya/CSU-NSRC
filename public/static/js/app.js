@@ -12,7 +12,6 @@ let dashboardData = {
   partners: [],
   transactions: []
 };
-let deletedHtmlSeedIds = new Set();
 let archivedHtmlSeedItems = [];
 
 function getHtmlSeedInventory() {
@@ -347,7 +346,7 @@ async function refreshDashboard() {
   const dbAllNames = new Set([...dbItems, ...dbArchived].map((i) => i.item_name.trim().toLowerCase()));
   const archivedSeedIds = new Set(archivedHtmlSeedItems.map((i) => i.item_id));
   const extraHtmlItems = htmlSeedInventory.filter(
-    (i) => !dbAllNames.has(i.item_name.trim().toLowerCase()) && !deletedHtmlSeedIds.has(i.item_id) && !archivedSeedIds.has(i.item_id)
+    (i) => !dbAllNames.has(i.item_name.trim().toLowerCase()) && !archivedSeedIds.has(i.item_id)
   );
   dashboardData.inventory = [...extraHtmlItems, ...dbItems];
   dashboardData.archived_inventory = [...archivedHtmlSeedItems, ...dbArchived];
@@ -2145,9 +2144,9 @@ function exportAftermathReport(incidentId) {
             </div>
           </td>
           <td class="nowrap">
-            <button type="button" class="btn btn-outline btn-sm" style="color:#991b1b; border-color:#fca5a5;" onclick="openRemoveItemModal(${item.item_id})">
-              ${Number(item.quantity_on_hand) === 0 ? "Archive / Delete" : "Delete"}
-            </button>
+            ${Number(item.quantity_on_hand) === 0
+              ? `<button type="button" class="btn btn-outline btn-sm" onclick="openRemoveItemModal(${item.item_id})">Archive</button>`
+              : `<span class="text-muted text-sm">—</span>`}
           </td>
         </tr>`;
     }).join("");
@@ -2180,10 +2179,7 @@ function exportAftermathReport(incidentId) {
           <td>Arrived: ${esc(arrivedLabel)}<br><span class="text-sm text-muted">Exp: ${esc(expLabel)}</span></td>
           <td>${esc(archivedWhen)}<br><span class="text-sm text-muted">${esc(item.archived_reason || "Zero stock on hand")}</span></td>
           <td class="nowrap">
-            <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
-              <button type="button" class="btn btn-outline btn-sm" onclick="restoreArchivedItem(${item.item_id})">Restore</button>
-              <button type="button" class="btn btn-sm" style="background:#dc2626; color:#fff; border:none;" onclick="permanentlyDeleteItem(${item.item_id}, true)">Delete</button>
-            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="restoreArchivedItem(${item.item_id})">Restore</button>
           </td>
         </tr>`;
     }).join("");
@@ -2194,13 +2190,11 @@ function exportAftermathReport(incidentId) {
   window.openRemoveItemModal = function (itemId) {
     const item = dashboardData.inventory.find((i) => i.item_id === itemId);
     if (!item) return;
-    pendingRemoveItemId = itemId;
     const qty = Number(item.quantity_on_hand || 0);
-    const isZero = qty === 0;
+    if (qty > 0) return;
 
-    $("removeItemModalTitle").textContent = isZero
-      ? `Archive or Delete "${item.item_name}"`
-      : `Delete Erroneous Entry "${item.item_name}"`;
+    pendingRemoveItemId = itemId;
+    $("removeItemModalTitle").textContent = `Archive "${item.item_name}"`;
 
     $("removeItemSummary").innerHTML = `
       <strong>${esc(item.item_name)}</strong> (${esc(item.category)})<br>
@@ -2212,15 +2206,13 @@ function exportAftermathReport(incidentId) {
 
     const archiveBox = $("archiveOptionBox");
     const archiveBtn = $("btnConfirmArchive");
-    if (isZero) {
-      archiveBox.style.opacity = "1";
-      archiveBtn.disabled = false;
-      $("archiveReasonInput").disabled = false;
-    } else {
-      archiveBox.style.opacity = "0.55";
-      archiveBtn.disabled = true;
-      $("archiveReasonInput").disabled = true;
-      $("archiveReasonInput").placeholder = "Archiving requires Stock On Hand to be 0";
+    if (archiveBox) archiveBox.style.opacity = "1";
+    if (archiveBtn) archiveBtn.disabled = false;
+    $("archiveReasonInput").disabled = false;
+
+    const permDeleteBtn = $("btnConfirmPermDelete");
+    if (permDeleteBtn && permDeleteBtn.parentElement) {
+      permDeleteBtn.parentElement.classList.add("hidden");
     }
 
     openModal("modalRemoveItem");
@@ -2237,38 +2229,6 @@ function exportAftermathReport(incidentId) {
     }
     const res = await fetch(`/api/inventory/${itemId}/restore`, { method: "PATCH" });
     if (res.ok) await refreshDashboard();
-  };
-
-  window.permanentlyDeleteItem = async function (itemId, fromArchive = false) {
-    const list = fromArchive ? dashboardData.archived_inventory : dashboardData.inventory;
-    const item = list.find((i) => i.item_id === itemId);
-    if (!item) return;
-    if (!confirm(`Permanently delete "${item.item_name}"? This should only be done for typos or erroneous entries and cannot be undone.`)) {
-      return;
-    }
-
-    if (item._isHtmlSeed) {
-      deletedHtmlSeedIds.add(item.item_id);
-      archivedHtmlSeedItems = archivedHtmlSeedItems.filter((i) => i.item_id !== item.item_id);
-      closeModal("modalRemoveItem");
-      await refreshDashboard();
-      return;
-    }
-
-    const res = await fetch(`/api/inventory/${itemId}`, { method: "DELETE" });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      const errBox = $("removeItemError");
-      if (errBox && ! $("modalRemoveItem").classList.contains("hidden")) {
-        errBox.textContent = err.error || "Could not delete item.";
-        errBox.classList.remove("hidden");
-      } else {
-        alert(err.error || "Could not delete item.");
-      }
-      return;
-    }
-    closeModal("modalRemoveItem");
-    await refreshDashboard();
   };
 
   if ($("btnConfirmArchive")) {
@@ -2307,12 +2267,6 @@ function exportAftermathReport(incidentId) {
       }
       closeModal("modalRemoveItem");
       await refreshDashboard();
-    });
-  }
-
-  if ($("btnConfirmPermDelete")) {
-    $("btnConfirmPermDelete").addEventListener("click", () => {
-      if (pendingRemoveItemId) window.permanentlyDeleteItem(pendingRemoveItemId, false);
     });
   }
 
