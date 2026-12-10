@@ -8,11 +8,9 @@ let dashboardData = {
   students: [],
   evacuation_centers: [],
   inventory: [],
-  archived_inventory: [],
   partners: [],
   transactions: []
 };
-let archivedHtmlSeedItems = [];
 
 function getHtmlSeedInventory() {
   const rows = document.querySelectorAll("#inventoryTableBody tr[data-default-item]");
@@ -340,16 +338,13 @@ async function refreshDashboard() {
   if (!res.ok) return;
   dashboardData = await res.json();
 
-  // Merge HTML-seeded inventory items (excluding deleted or archived seed items)
+  // Merge HTML-seeded inventory items
   const dbItems = dashboardData.inventory || [];
-  const dbArchived = dashboardData.archived_inventory || [];
-  const dbAllNames = new Set([...dbItems, ...dbArchived].map((i) => i.item_name.trim().toLowerCase()));
-  const archivedSeedIds = new Set(archivedHtmlSeedItems.map((i) => i.item_id));
+  const dbAllNames = new Set(dbItems.map((i) => i.item_name.trim().toLowerCase()));
   const extraHtmlItems = htmlSeedInventory.filter(
-    (i) => !dbAllNames.has(i.item_name.trim().toLowerCase()) && !archivedSeedIds.has(i.item_id)
+    (i) => !dbAllNames.has(i.item_name.trim().toLowerCase())
   );
   dashboardData.inventory = [...extraHtmlItems, ...dbItems];
-  dashboardData.archived_inventory = [...archivedHtmlSeedItems, ...dbArchived];
 
   // Merge HTML-seeded student records for the selected incident
   const dbStudents = dashboardData.students || [];
@@ -2103,9 +2098,8 @@ function exportAftermathReport(incidentId) {
     const invBody = $("inventoryTableBody");
     if (!invBody) return;
 
-    renderArchivedInventory();
     if (dashboardData.inventory.length === 0) {
-      invBody.innerHTML = `<tr><td colspan="9" class="text-muted">No active relief items. Click "+ Add Relief Item" or restore from Archive below.</td></tr>`;
+      invBody.innerHTML = `<tr><td colspan="8" class="text-muted">No active relief items. Click "+ Add Relief Item" to add stock.</td></tr>`;
       return;
     }
 
@@ -2143,131 +2137,8 @@ function exportAftermathReport(incidentId) {
               ${isOpen ? buildAdminMiniCalendarHtml(item) : ""}
             </div>
           </td>
-          <td class="nowrap">
-            ${Number(item.quantity_on_hand) === 0
-              ? `<button type="button" class="btn btn-outline btn-sm" onclick="openRemoveItemModal(${item.item_id})">Archive</button>`
-              : `<span class="text-muted text-sm">—</span>`}
-          </td>
         </tr>`;
     }).join("");
-  }
-
-  function renderArchivedInventory() {
-    const tbody = $("archivedInventoryTableBody");
-    const countBadge = $("archivedInvCount");
-    const list = dashboardData.archived_inventory || [];
-    if (countBadge) countBadge.textContent = `${list.length} Archived`;
-    if (!tbody) return;
-
-    if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="9" class="text-muted">No archived stock records yet. Items with 0 stock on hand can be archived above.</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = list.map((item) => {
-      const arrivedLabel = formatYMDLabel(getArrivedYMD(item));
-      const expLabel = item.expiration_date ? formatYMDLabel(item.expiration_date) : "None";
-      const archivedWhen = item.archived_at ? fmtDate(item.archived_at) : "Archived";
-      return `
-        <tr>
-          <td><strong>${esc(item.item_name)}</strong></td>
-          <td>${esc(item.category)}</td>
-          <td>${esc(item.unit)}</td>
-          <td><strong>${item.quantity_on_hand}</strong> ${esc(item.unit)} <span class="badge badge-closed">Depleted</span></td>
-          <td>${item.total_received ?? 0} ${esc(item.unit)}</td>
-          <td>${item.total_released ?? 0} ${esc(item.unit)}</td>
-          <td>Arrived: ${esc(arrivedLabel)}<br><span class="text-sm text-muted">Exp: ${esc(expLabel)}</span></td>
-          <td>${esc(archivedWhen)}<br><span class="text-sm text-muted">${esc(item.archived_reason || "Zero stock on hand")}</span></td>
-          <td class="nowrap">
-            <button type="button" class="btn btn-outline btn-sm" onclick="restoreArchivedItem(${item.item_id})">Restore</button>
-          </td>
-        </tr>`;
-    }).join("");
-  }
-
-  let pendingRemoveItemId = null;
-
-  window.openRemoveItemModal = function (itemId) {
-    const item = dashboardData.inventory.find((i) => i.item_id === itemId);
-    if (!item) return;
-    const qty = Number(item.quantity_on_hand || 0);
-    if (qty > 0) return;
-
-    pendingRemoveItemId = itemId;
-    $("removeItemModalTitle").textContent = `Archive "${item.item_name}"`;
-
-    $("removeItemSummary").innerHTML = `
-      <strong>${esc(item.item_name)}</strong> (${esc(item.category)})<br>
-      Current Stock On Hand: <strong>${qty} ${esc(item.unit)}</strong> · Total Received: ${item.total_received ?? qty} · Total Released: ${item.total_released ?? 0}
-    `;
-
-    $("removeItemError").classList.add("hidden");
-    $("archiveReasonInput").value = "";
-
-    const archiveBox = $("archiveOptionBox");
-    const archiveBtn = $("btnConfirmArchive");
-    if (archiveBox) archiveBox.style.opacity = "1";
-    if (archiveBtn) archiveBtn.disabled = false;
-    $("archiveReasonInput").disabled = false;
-
-    const permDeleteBtn = $("btnConfirmPermDelete");
-    if (permDeleteBtn && permDeleteBtn.parentElement) {
-      permDeleteBtn.parentElement.classList.add("hidden");
-    }
-
-    openModal("modalRemoveItem");
-  };
-
-  window.restoreArchivedItem = async function (itemId) {
-    const seedIdx = archivedHtmlSeedItems.findIndex((i) => i.item_id === itemId);
-    if (seedIdx !== -1) {
-      const [restored] = archivedHtmlSeedItems.splice(seedIdx, 1);
-      delete restored.archived_at;
-      delete restored.archived_reason;
-      await refreshDashboard();
-      return;
-    }
-    const res = await fetch(`/api/inventory/${itemId}/restore`, { method: "PATCH" });
-    if (res.ok) await refreshDashboard();
-  };
-
-  if ($("btnConfirmArchive")) {
-    $("btnConfirmArchive").addEventListener("click", async () => {
-      if (!pendingRemoveItemId) return;
-      const item = dashboardData.inventory.find((i) => i.item_id === pendingRemoveItemId);
-      if (!item) return;
-      if (Number(item.quantity_on_hand || 0) > 0) {
-        $("removeItemError").textContent = "Only items with 0 stock on hand can be archived.";
-        $("removeItemError").classList.remove("hidden");
-        return;
-      }
-      const reason = $("archiveReasonInput").value.trim() || "Zero stock on hand — moved to archive";
-
-      if (item._isHtmlSeed) {
-        archivedHtmlSeedItems.unshift({
-          ...item,
-          archived_at: new Date().toISOString(),
-          archived_reason: reason
-        });
-        closeModal("modalRemoveItem");
-        await refreshDashboard();
-        return;
-      }
-
-      const res = await fetch(`/api/inventory/${pendingRemoveItemId}/archive`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        $("removeItemError").textContent = err.error || "Could not archive item.";
-        $("removeItemError").classList.remove("hidden");
-        return;
-      }
-      closeModal("modalRemoveItem");
-      await refreshDashboard();
-    });
   }
 
   if ($("adminInvSort")) $("adminInvSort").addEventListener("change", renderAdminReliefInventory);
