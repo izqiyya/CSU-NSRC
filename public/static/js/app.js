@@ -8,9 +8,12 @@ let dashboardData = {
   students: [],
   evacuation_centers: [],
   inventory: [],
+  archived_inventory: [],
   partners: [],
   transactions: []
 };
+let deletedHtmlSeedIds = new Set();
+let archivedHtmlSeedItems = [];
 
 function getHtmlSeedInventory() {
   const rows = document.querySelectorAll("#inventoryTableBody tr[data-default-item]");
@@ -60,9 +63,22 @@ function getHtmlSeedStudents() {
 }
 const htmlSeedStudents = getHtmlSeedStudents();
 
+function parseUtcDate(isoStr) {
+  if (!isoStr) return new Date(NaN);
+  if (isoStr instanceof Date) return isoStr;
+  let str = String(isoStr).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(str)) {
+    str = str.replace(" ", "T");
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(str)) {
+    str += "Z";
+  }
+  return new Date(str);
+}
+
 function toPhtYmd(isoStr) {
   if (!isoStr) return "";
-  const d = new Date(isoStr);
+  const d = parseUtcDate(isoStr);
   if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 10);
   const pht = new Date(d.getTime() + 8 * 3600000);
   return pht.toISOString().slice(0, 10);
@@ -70,7 +86,7 @@ function toPhtYmd(isoStr) {
 
 function formatPhtTimestamp(isoStr) {
   if (!isoStr) return "\u2014";
-  const d = new Date(isoStr);
+  const d = parseUtcDate(isoStr);
   if (Number.isNaN(d.getTime())) return isoStr;
   return d.toLocaleString("en-US", {
     timeZone: "Asia/Manila",
@@ -78,7 +94,8 @@ function formatPhtTimestamp(isoStr) {
     day: "numeric",
     year: "numeric",
     hour: "numeric",
-    minute: "2-digit"
+    minute: "2-digit",
+    hour12: true
   }) + " PHT";
 }
 
@@ -324,11 +341,16 @@ async function refreshDashboard() {
   if (!res.ok) return;
   dashboardData = await res.json();
 
-  // Merge HTML-seeded inventory items
+  // Merge HTML-seeded inventory items (excluding deleted or archived seed items)
   const dbItems = dashboardData.inventory || [];
-  const dbNames = new Set(dbItems.map((i) => i.item_name.trim().toLowerCase()));
-  const extraHtmlItems = htmlSeedInventory.filter((i) => !dbNames.has(i.item_name.trim().toLowerCase()));
+  const dbArchived = dashboardData.archived_inventory || [];
+  const dbAllNames = new Set([...dbItems, ...dbArchived].map((i) => i.item_name.trim().toLowerCase()));
+  const archivedSeedIds = new Set(archivedHtmlSeedItems.map((i) => i.item_id));
+  const extraHtmlItems = htmlSeedInventory.filter(
+    (i) => !dbAllNames.has(i.item_name.trim().toLowerCase()) && !deletedHtmlSeedIds.has(i.item_id) && !archivedSeedIds.has(i.item_id)
+  );
   dashboardData.inventory = [...extraHtmlItems, ...dbItems];
+  dashboardData.archived_inventory = [...archivedHtmlSeedItems, ...dbArchived];
 
   // Merge HTML-seeded student records for the selected incident
   const dbStudents = dashboardData.students || [];
@@ -1478,6 +1500,42 @@ document.getElementById("txForm").addEventListener("submit", async (e) => {
   const errBox = document.getElementById("txError");
   errBox.classList.add("hidden");
 
+  const selectedItemId = Number(payload.item_id);
+  const selectedItem = dashboardData.inventory.find((i) => i.item_id === selectedItemId);
+
+  // Sync HTML-seeded item into the backend database first so its real item_id is found
+  if (selectedItem && selectedItem._isHtmlSeed) {
+    try {
+      const createRes = await fetch("/api/inventory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_name: selectedItem.item_name,
+          category: selectedItem.category,
+          unit: selectedItem.unit,
+          reorder_threshold: selectedItem.reorder_threshold,
+          quantity_on_hand: selectedItem.quantity_on_hand,
+          date_arrived: selectedItem.date_arrived || "",
+          expiration_date: selectedItem.expiration_date || "",
+          incident_id: activeIncidentId
+        })
+      });
+      if (createRes.ok) {
+        const dashRes = await fetch(`/api/dashboard/${activeIncidentId || 0}`);
+        if (dashRes.ok) {
+          const freshDash = await dashRes.json();
+          const matchedDbItem = (freshDash.inventory || []).find(
+            (i) => i.item_name.trim().toLowerCase() === selectedItem.item_name.trim().toLowerCase()
+          );
+          if (matchedDbItem) {
+            payload.item_id = matchedDbItem.item_id;
+          }
+        }
+      }
+    } catch (_) {
+      // Fallback handled below if backend sync is unavailable
+    }
+  }
 
   const res = await fetch("/api/inventory/transactions", {
     method: "POST",
@@ -1486,6 +1544,33 @@ document.getElementById("txForm").addEventListener("submit", async (e) => {
   });
   const data = await res.json();
   if (!res.ok) {
+    // Client-side fallback for HTML-seeded items if backend cannot sync
+    if (selectedItem && selectedItem._isHtmlSeed && data.error === "Inventory item not found.") {
+      const qty = Number(payload.quantity || 0);
+      if (qty <= 0) {
+        errBox.textContent = "Quantity must be greater than zero.";
+        errBox.classList.remove("hidden");
+        return;
+      }
+      if (payload.tx_type === "OUT" && qty > selectedItem.quantity_on_hand) {
+        errBox.textContent = `Insufficient stock. Only ${selectedItem.quantity_on_hand} ${selectedItem.unit} available.`;
+        errBox.classList.remove("hidden");
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      if (payload.tx_type === "IN") {
+        selectedItem.quantity_on_hand += qty;
+        selectedItem.total_received = (selectedItem.total_received || 0) + qty;
+        selectedItem.last_received_at = nowIso;
+      } else {
+        selectedItem.quantity_on_hand -= qty;
+        selectedItem.total_released = (selectedItem.total_released || 0) + qty;
+        selectedItem.last_released_at = nowIso;
+      }
+      closeModal("modalTx");
+      renderAdminPortal();
+      return;
+    }
     errBox.textContent = data.error;
     errBox.classList.remove("hidden");
     return;
@@ -1870,7 +1955,7 @@ function exportAftermathReport(incidentId) {
   let openCalItemId = null;
   let calViewDate = new Date();
 
-  const fmtDate = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "\u2014");
+  const fmtDate = (v) => (v ? formatPhtTimestamp(v) : "\u2014");
   const toYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
   function getArrivedYMD(item) {
@@ -1975,19 +2060,22 @@ function exportAftermathReport(incidentId) {
   }
 
   // ---- sort relief items by when they were listed (newest first by default) ----
-  const phtDay = (iso) => new Date(new Date(iso).getTime() + 8 * 3600000).toISOString().slice(0, 10);
+  const phtDay = (iso) => toPhtYmd(iso);
   const phtToday = () => phtDay(new Date().toISOString());
   function listedIso(item) { return item.listed_at || item.created_at || null; }
   function listedTs(item) {
     const iso = listedIso(item);
-    if (iso) return Date.parse(iso);
+    if (iso) {
+      const parsed = parseUtcDate(iso).getTime();
+      if (!Number.isNaN(parsed)) return parsed;
+    }
     const a = getArrivedYMD(item);                       // older items without a saved time: use the arrival date
     return a ? Date.parse(a + "T00:00:00+08:00") : 0;
   }
   function listedCell(item, arrivedLabel) {
     const iso = listedIso(item);
     if (!iso) return `${esc(arrivedLabel)}<br><span class="text-muted text-sm">time not recorded</span>`;
-    const when = new Date(iso).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const when = formatPhtTimestamp(iso);
     const today = phtDay(iso) === phtToday() ? ' <span class="badge badge-active">Listed today</span>' : "";
     return `${esc(when)}${today}`;
   }
@@ -2016,8 +2104,9 @@ function exportAftermathReport(incidentId) {
     const invBody = $("inventoryTableBody");
     if (!invBody) return;
 
+    renderArchivedInventory();
     if (dashboardData.inventory.length === 0) {
-      invBody.innerHTML = `<tr><td colspan="8" class="text-muted">No relief items added yet. Click "+ Add Relief Item" first.</td></tr>`;
+      invBody.innerHTML = `<tr><td colspan="9" class="text-muted">No active relief items. Click "+ Add Relief Item" or restore from Archive below.</td></tr>`;
       return;
     }
 
@@ -2055,8 +2144,176 @@ function exportAftermathReport(incidentId) {
               ${isOpen ? buildAdminMiniCalendarHtml(item) : ""}
             </div>
           </td>
+          <td class="nowrap">
+            <button type="button" class="btn btn-outline btn-sm" style="color:#991b1b; border-color:#fca5a5;" onclick="openRemoveItemModal(${item.item_id})">
+              ${Number(item.quantity_on_hand) === 0 ? "Archive / Delete" : "Delete"}
+            </button>
+          </td>
         </tr>`;
     }).join("");
+  }
+
+  function renderArchivedInventory() {
+    const tbody = $("archivedInventoryTableBody");
+    const countBadge = $("archivedInvCount");
+    const list = dashboardData.archived_inventory || [];
+    if (countBadge) countBadge.textContent = `${list.length} Archived`;
+    if (!tbody) return;
+
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" class="text-muted">No archived stock records yet. Items with 0 stock on hand can be archived above.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = list.map((item) => {
+      const arrivedLabel = formatYMDLabel(getArrivedYMD(item));
+      const expLabel = item.expiration_date ? formatYMDLabel(item.expiration_date) : "None";
+      const archivedWhen = item.archived_at ? fmtDate(item.archived_at) : "Archived";
+      return `
+        <tr>
+          <td><strong>${esc(item.item_name)}</strong></td>
+          <td>${esc(item.category)}</td>
+          <td>${esc(item.unit)}</td>
+          <td><strong>${item.quantity_on_hand}</strong> ${esc(item.unit)} <span class="badge badge-closed">Depleted</span></td>
+          <td>${item.total_received ?? 0} ${esc(item.unit)}</td>
+          <td>${item.total_released ?? 0} ${esc(item.unit)}</td>
+          <td>Arrived: ${esc(arrivedLabel)}<br><span class="text-sm text-muted">Exp: ${esc(expLabel)}</span></td>
+          <td>${esc(archivedWhen)}<br><span class="text-sm text-muted">${esc(item.archived_reason || "Zero stock on hand")}</span></td>
+          <td class="nowrap">
+            <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="restoreArchivedItem(${item.item_id})">Restore</button>
+              <button type="button" class="btn btn-sm" style="background:#dc2626; color:#fff; border:none;" onclick="permanentlyDeleteItem(${item.item_id}, true)">Delete</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join("");
+  }
+
+  let pendingRemoveItemId = null;
+
+  window.openRemoveItemModal = function (itemId) {
+    const item = dashboardData.inventory.find((i) => i.item_id === itemId);
+    if (!item) return;
+    pendingRemoveItemId = itemId;
+    const qty = Number(item.quantity_on_hand || 0);
+    const isZero = qty === 0;
+
+    $("removeItemModalTitle").textContent = isZero
+      ? `Archive or Delete "${item.item_name}"`
+      : `Delete Erroneous Entry "${item.item_name}"`;
+
+    $("removeItemSummary").innerHTML = `
+      <strong>${esc(item.item_name)}</strong> (${esc(item.category)})<br>
+      Current Stock On Hand: <strong>${qty} ${esc(item.unit)}</strong> · Total Received: ${item.total_received ?? qty} · Total Released: ${item.total_released ?? 0}
+    `;
+
+    $("removeItemError").classList.add("hidden");
+    $("archiveReasonInput").value = "";
+
+    const archiveBox = $("archiveOptionBox");
+    const archiveBtn = $("btnConfirmArchive");
+    if (isZero) {
+      archiveBox.style.opacity = "1";
+      archiveBtn.disabled = false;
+      $("archiveReasonInput").disabled = false;
+    } else {
+      archiveBox.style.opacity = "0.55";
+      archiveBtn.disabled = true;
+      $("archiveReasonInput").disabled = true;
+      $("archiveReasonInput").placeholder = "Archiving requires Stock On Hand to be 0";
+    }
+
+    openModal("modalRemoveItem");
+  };
+
+  window.restoreArchivedItem = async function (itemId) {
+    const seedIdx = archivedHtmlSeedItems.findIndex((i) => i.item_id === itemId);
+    if (seedIdx !== -1) {
+      const [restored] = archivedHtmlSeedItems.splice(seedIdx, 1);
+      delete restored.archived_at;
+      delete restored.archived_reason;
+      await refreshDashboard();
+      return;
+    }
+    const res = await fetch(`/api/inventory/${itemId}/restore`, { method: "PATCH" });
+    if (res.ok) await refreshDashboard();
+  };
+
+  window.permanentlyDeleteItem = async function (itemId, fromArchive = false) {
+    const list = fromArchive ? dashboardData.archived_inventory : dashboardData.inventory;
+    const item = list.find((i) => i.item_id === itemId);
+    if (!item) return;
+    if (!confirm(`Permanently delete "${item.item_name}"? This should only be done for typos or erroneous entries and cannot be undone.`)) {
+      return;
+    }
+
+    if (item._isHtmlSeed) {
+      deletedHtmlSeedIds.add(item.item_id);
+      archivedHtmlSeedItems = archivedHtmlSeedItems.filter((i) => i.item_id !== item.item_id);
+      closeModal("modalRemoveItem");
+      await refreshDashboard();
+      return;
+    }
+
+    const res = await fetch(`/api/inventory/${itemId}`, { method: "DELETE" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const errBox = $("removeItemError");
+      if (errBox && ! $("modalRemoveItem").classList.contains("hidden")) {
+        errBox.textContent = err.error || "Could not delete item.";
+        errBox.classList.remove("hidden");
+      } else {
+        alert(err.error || "Could not delete item.");
+      }
+      return;
+    }
+    closeModal("modalRemoveItem");
+    await refreshDashboard();
+  };
+
+  if ($("btnConfirmArchive")) {
+    $("btnConfirmArchive").addEventListener("click", async () => {
+      if (!pendingRemoveItemId) return;
+      const item = dashboardData.inventory.find((i) => i.item_id === pendingRemoveItemId);
+      if (!item) return;
+      if (Number(item.quantity_on_hand || 0) > 0) {
+        $("removeItemError").textContent = "Only items with 0 stock on hand can be archived.";
+        $("removeItemError").classList.remove("hidden");
+        return;
+      }
+      const reason = $("archiveReasonInput").value.trim() || "Zero stock on hand — moved to archive";
+
+      if (item._isHtmlSeed) {
+        archivedHtmlSeedItems.unshift({
+          ...item,
+          archived_at: new Date().toISOString(),
+          archived_reason: reason
+        });
+        closeModal("modalRemoveItem");
+        await refreshDashboard();
+        return;
+      }
+
+      const res = await fetch(`/api/inventory/${pendingRemoveItemId}/archive`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        $("removeItemError").textContent = err.error || "Could not archive item.";
+        $("removeItemError").classList.remove("hidden");
+        return;
+      }
+      closeModal("modalRemoveItem");
+      await refreshDashboard();
+    });
+  }
+
+  if ($("btnConfirmPermDelete")) {
+    $("btnConfirmPermDelete").addEventListener("click", () => {
+      if (pendingRemoveItemId) window.permanentlyDeleteItem(pendingRemoveItemId, false);
+    });
   }
 
   if ($("adminInvSort")) $("adminInvSort").addEventListener("change", renderAdminReliefInventory);
@@ -2718,6 +2975,45 @@ function exportAftermathReport(incidentId) {
   window.refreshRecordFilter = renderFilterTable;
 })();
 
+
+// --- Real-Time Philippine Standard Time (PHT) Clock ---
+(function startRealtimePhtClock() {
+  function formatLivePht() {
+    return new Date().toLocaleString("en-US", {
+      timeZone: "Asia/Manila",
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true
+    }) + " PHT";
+  }
+
+  function ensureClockBadge() {
+    const sortSelect = document.getElementById("adminInvSort");
+    if (sortSelect && sortSelect.parentElement && !document.getElementById("realtimePhtClock")) {
+      const clockEl = document.createElement("span");
+      clockEl.id = "realtimePhtClock";
+      clockEl.className = "badge badge-active";
+      clockEl.style.marginLeft = "0.6rem";
+      clockEl.style.fontVariantNumeric = "tabular-nums";
+      clockEl.textContent = formatLivePht();
+      sortSelect.parentElement.appendChild(clockEl);
+    }
+    document.querySelectorAll("[data-realtime-pht]").forEach((el) => {
+      el.textContent = formatLivePht();
+    });
+  }
+
+  setInterval(() => {
+    ensureClockBadge();
+    const clockEl = document.getElementById("realtimePhtClock");
+    if (clockEl) clockEl.textContent = formatLivePht();
+  }, 1000);
+})();
 
 // Initialize session check on load
 checkSession();
