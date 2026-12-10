@@ -1,9 +1,5 @@
 /* ==========================================================
-   CSU NSRC Tracking System: stylesheet v4
-   All original class names are preserved.
-   Includes:
-   - Single-row 7-column CSU College summary grid
-   - Date-only PHT calendar filter with gray disabled dates
+   CSU NSRC Tracking System
    ========================================================== */
 
 :root {
@@ -920,3 +916,13 @@ th[aria-sort="ascending"] .sort-ind, th[aria-sort="descending"] .sort-ind { colo
   background: var(--csu-green-soft); color: var(--csu-green-dark);
   font-size: 0.8rem; font-weight: 700; white-space: nowrap;
 }
+
+/* ---------- College portal tables: fit inside the card without clipping ---------- */
+.table-responsive .compact-table { min-width: 0; font-size: 0.82rem; }
+.compact-table th, .compact-table td { padding: 0.6rem 0.5rem; }
+.compact-table th { font-size: 0.78rem; line-height: 1.25; }
+.records-table td:nth-child(1), .records-table td:nth-child(6), .records-table td code { white-space: nowrap; }
+.records-table code { font-size: 0.8rem; }
+.records-table td:last-child { width: 1%; }
+.records-table td:last-child > div { flex-direction: column; align-items: stretch; gap: 0.3rem !important; }
+.records-table td:last-child .btn { width: 100%; justify-content: center; text-align: center; white-space: nowrap; }
