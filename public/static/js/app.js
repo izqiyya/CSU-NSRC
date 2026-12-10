@@ -1843,7 +1843,7 @@ function exportAftermathReport(incidentId) {
 (function setupInventoryAndExpiration() {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const WARN_DAYS = 14;
+  const WARN_DAYS = 7;
 
   const COLS = {
     stock: [
@@ -1909,9 +1909,9 @@ function exportAftermathReport(incidentId) {
     const alerts = [];
     dashboardData.inventory.forEach((item) => {
       const st = getExpiryStatus(item.expiration_date);
-      if (st.state === "expired") {
-        alerts.push(`<strong>EXPIRED:</strong> ${esc(item.item_name)} expired on ${st.label} (${Math.abs(st.days)} day(s) ago).`);
-      } else if (st.state === "expiring") {
+      // Show pop-up warning ONLY from 7 days before expiration up to the day it expires (diffDays 0..7).
+      // Once expired (diffDays < 0), the pop-up warning is removed.
+      if (st.state === "expiring") {
         const when = st.days === 0 ? "today" : `in ${st.days} day(s) (${st.label})`;
         alerts.push(`<strong>EXPIRING SOON:</strong> ${esc(item.item_name)} expires ${when}.`);
       }
@@ -1957,7 +1957,7 @@ function exportAftermathReport(incidentId) {
       ? `Arrived at NSRC: <strong>${formatYMDLabel(arrivedYMD)}</strong>. Dates before arrival are restricted.`
       : "Click any date to set expiration.";
     if (st.state === "expired") statusNote = `<span style="color:#991b1b;font-weight:700;">Expired on ${st.label}</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
-    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires in ${st.days} day(s)</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
+    else if (st.state === "expiring") statusNote = `<span class="text-amber" style="font-weight:700;">Warning: Expires ${st.days === 0 ? "today" : `in ${st.days} day(s)`}</span>` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
     else if (st.state === "ok") statusNote = `Expires on <strong>${st.label}</strong> (${st.days} days left)` + (arrivedYMD ? `<br><span class="text-muted">Arrived: ${formatYMDLabel(arrivedYMD)}</span>` : "");
 
     return `
@@ -2031,7 +2031,7 @@ function exportAftermathReport(incidentId) {
       const warnBadge = exp.state === "expired"
         ? `<span class="badge badge-expired">Expired</span>`
         : exp.state === "expiring"
-          ? `<span class="badge badge-expiring">Expires in ${exp.days}d</span>`
+          ? `<span class="badge badge-expiring">${exp.days === 0 ? "Expires today" : `Expires in ${exp.days}d`}</span>`
           : "";
 
       return `
@@ -2198,7 +2198,7 @@ function exportAftermathReport(incidentId) {
         const warnBadge = exp.state === "expired"
           ? `<span class="badge badge-expired">Expired</span>`
           : exp.state === "expiring"
-            ? `<span class="badge badge-expiring">Expires in ${exp.days}d</span>`
+            ? `<span class="badge badge-expiring">${exp.days === 0 ? "Expires today" : `Expires in ${exp.days}d`}</span>`
             : "";
 
         return `<tr>
