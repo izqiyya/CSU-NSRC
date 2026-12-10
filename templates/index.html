@@ -8,6 +8,9 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <link rel="stylesheet" href="/static/css/styles.css?v=23" />
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- jsPDF & AutoTable for automatic PDF report generation -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 </head>
 <body>
 
@@ -860,7 +863,51 @@
               <h2>Submitted College Records</h2>
               <p class="text-muted text-sm">Update your submitted student details or track NSRC response actions.</p>
             </div>
-            <input type="text" id="searchMyCollegeRecords" style="width: auto; min-width: 220px;" placeholder="Search ID, name, or address..." oninput="renderCollegePortalTable()" />
+            <div class="header-actions" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <input type="text" id="searchMyCollegeRecords" style="width: auto; min-width: 220px;" placeholder="Search ID, name, or address..." oninput="renderCollegePortalTable()" />
+              <div class="generate-summary-wrap" style="position: relative; display: inline-block;">
+                <button
+                  type="button"
+                  id="colGenerateSummaryBtn"
+                  class="btn btn-primary"
+                  onclick="toggleCollegeSummaryMenu(event)"
+                  style="display: inline-flex; align-items: center; gap: 0.4rem;"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Generate Summary
+                </button>
+                <div
+                  id="colSummaryDropdown"
+                  class="hidden"
+                  style="position: absolute; right: 0; top: calc(100% + 6px); min-width: 205px; background: #ffffff; border: 1px solid #d1d5db; border-radius: 8px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12); z-index: 40; overflow: hidden;"
+                >
+                  <button
+                    type="button"
+                    onclick="exportCollegeSummaryPDF()"
+                    style="width: 100%; text-align: left; padding: 0.6rem 0.85rem; background: transparent; border: none; font-size: 0.85rem; color: #1f2937; cursor: pointer; display: flex; align-items: center; justify-content: space-between;"
+                    onmouseover="this.style.background='#f3f4f6'"
+                    onmouseout="this.style.background='transparent'"
+                  >
+                    <span>Download PDF Report</span>
+                    <span style="font-size: 0.7rem; font-weight: 700; color: #b91c1c; background: #fef2f2; padding: 2px 6px; border-radius: 4px;">PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick="exportCollegeSummaryCSV()"
+                    style="width: 100%; text-align: left; padding: 0.6rem 0.85rem; background: transparent; border: none; border-top: 1px solid #f3f4f6; font-size: 0.85rem; color: #1f2937; cursor: pointer; display: flex; align-items: center; justify-content: space-between;"
+                    onmouseover="this.style.background='#f3f4f6'"
+                    onmouseout="this.style.background='transparent'"
+                  >
+                    <span>Download CSV Data</span>
+                    <span style="font-size: 0.7rem; font-weight: 700; color: #15803d; background: #f0fdf4; padding: 2px 6px; border-radius: 4px;">CSV</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
 
@@ -1538,5 +1585,178 @@
   </div>
 
   <script src="/static/js/app.js?v=25"></script>
+  <script>
+    function toggleCollegeSummaryMenu(event) {
+      if (event) event.stopPropagation();
+      const menu = document.getElementById('colSummaryDropdown');
+      if (menu) menu.classList.toggle('hidden');
+    }
+
+    window.addEventListener('click', (e) => {
+      if (!e.target.closest('.generate-summary-wrap')) {
+        document.getElementById('colSummaryDropdown')?.classList.add('hidden');
+      }
+    });
+
+    function getCollegeAutomaticSummaryData() {
+      const collegeTitle = document.getElementById('colPortalTitle')?.innerText.trim() || 'College Focal Portal';
+      const eventSelect = document.getElementById('colIncidentSelect');
+      const activeEvent = eventSelect && eventSelect.selectedIndex >= 0
+        ? eventSelect.options[eventSelect.selectedIndex].text.trim()
+        : 'All Events';
+
+      const totalAffected = document.getElementById('myColTotal')?.innerText.trim() || '0';
+      const reliefGoods = document.getElementById('myColReliefGoods')?.innerText.trim() || '0 / 0';
+      const evacuationCount = document.getElementById('myColEvacuation')?.innerText.trim() || '0';
+      const resolvedCount = document.getElementById('myColResolved')?.innerText.trim() || '0';
+
+      const rows = Array.from(document.querySelectorAll('#myCollegeRecordsBody tr'))
+        .filter(tr => tr.style.display !== 'none' && tr.querySelectorAll('td').length >= 9);
+
+      const records = rows.map(tr => {
+        const cells = tr.querySelectorAll('td');
+        return {
+          studentId: cells[0]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          fullName: cells[1]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          program: cells[2]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          address: cells[3]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          boardingHouse: cells[4]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          contact: cells[5]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          impact: cells[6]?.innerText.replace(/\s+/g, ' ').trim() || '',
+          status: cells[7]?.innerText.replace(/[•\u2022]/g, '').replace(/\s+/g, ' ').trim() || '',
+          shelter: cells[8]?.innerText.replace(/\s+/g, ' ').trim() || ''
+        };
+      });
+
+      const displacedCount = records.filter(r => r.impact.toLowerCase().includes('displaced')).length;
+      const strandedCount = records.filter(r => r.impact.toLowerCase().includes('stranded')).length;
+
+      return {
+        collegeTitle,
+        activeEvent,
+        generatedAt: new Date().toLocaleString(),
+        kpis: {
+          totalAffected,
+          reliefGoods,
+          evacuationCount,
+          resolvedCount,
+          exportedRecords: records.length,
+          displacedCount,
+          strandedCount
+        },
+        records
+      };
+    }
+
+    function exportCollegeSummaryCSV() {
+      document.getElementById('colSummaryDropdown')?.classList.add('hidden');
+      const { collegeTitle, activeEvent, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
+      const lines = [];
+
+      lines.push(['CSU NSRC — SUBMITTED COLLEGE RECORDS SUMMARY REPORT']);
+      lines.push(['College / Portal', `"${collegeTitle.replace(/"/g, '""')}"`]);
+      lines.push(['Active Incident Event', `"${activeEvent.replace(/"/g, '""')}"`]);
+      lines.push(['Generated At', `"${generatedAt}"`]);
+      lines.push(['Total Students Affected', kpis.totalAffected]);
+      lines.push(['Relief Goods (Released / Requests)', `"${kpis.reliefGoods}"`]);
+      lines.push(['Evacuation Count', kpis.evacuationCount]);
+      lines.push(['Resolved Reports', kpis.resolvedCount]);
+      lines.push(['Records Included in Export', kpis.exportedRecords]);
+      lines.push(['Displaced Students (in view)', kpis.displacedCount]);
+      lines.push(['Stranded Students (in view)', kpis.strandedCount]);
+      lines.push([]);
+
+      const headers = ['Student ID', 'Full Name', 'Program', 'Address', 'Boarding House', 'Contact', 'Impact', 'NSRC Status', 'Shelter'];
+      lines.push(headers.join(','));
+
+      records.forEach(r => {
+        const row = [
+          r.studentId, r.fullName, r.program, r.address,
+          r.boardingHouse, r.contact, r.impact, r.status, r.shelter
+        ].map(val => `"${String(val).replace(/"/g, '""')}"`);
+        lines.push(row.join(','));
+      });
+
+      const csvContent = '\uFEFF' + lines.join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+
+      const safeCollege = collegeTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || 'College';
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `CSU_NSRC_${safeCollege}_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+
+    function exportCollegeSummaryPDF() {
+      document.getElementById('colSummaryDropdown')?.classList.add('hidden');
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        alert('PDF generator library is still loading. Please try again in a moment.');
+        return;
+      }
+
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      const { collegeTitle, activeEvent, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
+
+      // Header Banner
+      doc.setFontSize(15);
+      doc.setTextColor(20, 83, 45);
+      doc.text(`CSU NSRC — ${collegeTitle} Summary Report`, 40, 40);
+
+      doc.setFontSize(9.5);
+      doc.setTextColor(80);
+      doc.text(`Active Event: ${activeEvent}   |   Generated: ${generatedAt}`, 40, 56);
+
+      // KPI Summary Table
+      doc.autoTable({
+        startY: 68,
+        head: [[
+          'Students Affected',
+          'Relief Goods (Rel/Req)',
+          'Evacuation',
+          'Resolved',
+          'Exported Rows',
+          'Displaced',
+          'Stranded'
+        ]],
+        body: [[
+          kpis.totalAffected,
+          kpis.reliefGoods,
+          kpis.evacuationCount,
+          kpis.resolvedCount,
+          kpis.exportedRecords,
+          kpis.displacedCount,
+          kpis.strandedCount
+        ]],
+        theme: 'grid',
+        headStyles: { fillColor: [243, 244, 246], textColor: [31, 41, 55], fontStyle: 'bold', fontSize: 8.5 },
+        bodyStyles: { fontSize: 10, fontStyle: 'bold', textColor: [20, 83, 45] },
+        margin: { left: 40, right: 40 }
+      });
+
+      // Student Records Table (excludes Actions column)
+      doc.autoTable({
+        startY: doc.lastAutoTable.finalY + 14,
+        head: [['Student ID', 'Full Name', 'Program', 'Address', 'Boarding House', 'Contact', 'Impact', 'NSRC Status', 'Shelter']],
+        body: records.length > 0
+          ? records.map(r => [
+              r.studentId, r.fullName, r.program, r.address,
+              r.boardingHouse, r.contact, r.impact, r.status, r.shelter
+            ])
+          : [['—', 'No matching student records in current view', '', '', '', '', '', '', '']],
+        styles: { fontSize: 8, cellPadding: 5, overflow: 'linebreak' },
+        headStyles: { fillColor: [20, 83, 45], textColor: 255, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [249, 250, 251] },
+        margin: { left: 40, right: 40 }
+      });
+
+      const safeCollege = collegeTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || 'College';
+      doc.save(`CSU_NSRC_${safeCollege}_Summary_${new Date().toISOString().slice(0, 10)}.pdf`);
+    }
+  </script>
 </body>
 </html>
