@@ -11,6 +11,148 @@
   <!-- jsPDF & AutoTable for automatic PDF report generation -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+  <style>
+    /* Year / Month History Dropdown Calendar Styling */
+    .history-cal-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .history-cal-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.42rem 0.78rem;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #14532d;
+      background: #f0fdf4;
+      border: 1px solid #86efac;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .history-cal-trigger:hover {
+      background: #dcfce7;
+      border-color: #4ade80;
+    }
+    .history-cal-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      width: 280px;
+      background: #ffffff;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+      padding: 0.85rem;
+      z-index: 60;
+    }
+    .history-cal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.65rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid #f3f4f6;
+    }
+    .history-cal-nav-btn {
+      background: #f3f4f6;
+      border: 1px solid #e5e7eb;
+      color: #1f2937;
+      border-radius: 6px;
+      width: 28px;
+      height: 28px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .history-cal-nav-btn:hover {
+      background: #e5e7eb;
+    }
+    .history-cal-year-select {
+      font-weight: 700;
+      font-size: 0.92rem;
+      color: #14532d;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 0.2rem 0.5rem;
+      background: #ffffff;
+      cursor: pointer;
+      width: auto;
+    }
+    .history-cal-months {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.38rem;
+      margin-bottom: 0.65rem;
+    }
+    .history-month-btn {
+      padding: 0.45rem 0.25rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid #e5e7eb;
+      background: #ffffff;
+      color: #374151;
+      cursor: pointer;
+      position: relative;
+      text-align: center;
+      transition: all 0.12s ease;
+    }
+    .history-month-btn:hover {
+      background: #f0fdf4;
+      border-color: #86efac;
+      color: #14532d;
+    }
+    .history-month-btn.has-data::after {
+      content: "";
+      display: block;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #16a34a;
+      margin: 2px auto 0;
+    }
+    .history-month-btn.no-data {
+      color: #9ca3af;
+      background: #f9fafb;
+    }
+    .history-month-btn.active {
+      background: #14532d;
+      color: #ffffff;
+      border-color: #14532d;
+    }
+    .history-month-btn.active::after {
+      background: #fde047;
+    }
+    .history-cal-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.4rem;
+      padding-top: 0.5rem;
+      border-top: 1px solid #f3f4f6;
+    }
+    .history-cal-action {
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 0.3rem 0.55rem;
+      border-radius: 6px;
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      color: #1f2937;
+      cursor: pointer;
+    }
+    .history-cal-action:hover {
+      background: #f3f4f6;
+    }
+    .history-cal-action.primary {
+      background: #14532d;
+      color: #ffffff;
+      border-color: #14532d;
+    }
+  </style>
 </head>
 <body>
 
@@ -110,6 +252,17 @@
           <select id="adminIncidentSelect"></select>
           <span id="adminIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
+
+        <!-- YEAR / MONTH HISTORY DROPDOWN CALENDAR (ADMIN PORTAL) -->
+        <div class="history-cal-wrap" id="adminHistoryCalWrap">
+          <button type="button" class="history-cal-trigger" id="adminHistoryCalBtn" aria-expanded="false" onclick="toggleHistoryCalendar('admin', event)">
+            <span aria-hidden="true">&#128197;</span>
+            <span id="adminHistoryCalLabel">All History</span>
+            <span aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="history-cal-popover hidden" id="adminHistoryCalPopover"></div>
+        </div>
+
         <button type="button" class="btn btn-ghost" onclick="openReportModal()">Summary Report</button>
         <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
         <div class="account-menu">
@@ -754,6 +907,17 @@
           <select id="colIncidentSelect"></select>
           <span id="colIncidentBadge" class="badge badge-closed">No Event</span>
         </div>
+
+        <!-- YEAR / MONTH HISTORY DROPDOWN CALENDAR (COLLEGE PORTAL) -->
+        <div class="history-cal-wrap" id="collegeHistoryCalWrap">
+          <button type="button" class="history-cal-trigger" id="collegeHistoryCalBtn" aria-expanded="false" onclick="toggleHistoryCalendar('college', event)">
+            <span aria-hidden="true">&#128197;</span>
+            <span id="collegeHistoryCalLabel">All History</span>
+            <span aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="history-cal-popover hidden" id="collegeHistoryCalPopover"></div>
+        </div>
+
         <button type="button" class="btn btn-ghost" onclick="openReportModal()">Summary Report</button>
         <button type="button" class="btn btn-ghost msg-btn" onclick="openMessagesModal()">Messages <span class="msg-badge hidden"></span></button>
         <div class="account-menu">
@@ -1092,7 +1256,7 @@
 
 
   <!-- ===================================================================== -->
-  <!-- HTML-ONLY SEEDED STUDENT RECORDS (18 ACCOUNTS, 2025 TO DEC 10, 2026)  -->
+  <!-- HTML-ONLY SEEDED STUDENT RECORDS (27 ACCOUNTS, 2024 TO DEC 10, 2026)  -->
   <!-- ===================================================================== -->
   <table id="htmlSeedStudents" class="hidden" aria-hidden="true">
     <tbody>
@@ -1119,10 +1283,25 @@
       <tr data-record-id="9014" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T16:45:00+08:00" data-college-code="CED" data-student-id="221-01930" data-full-name="Ocampo, Hannah Grace F." data-program="Bachelor of Secondary Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Riverside Boarding House" data-contact="0918-991-4432" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit), Folding Sleeping Mat & Fleece Blanket Set (1 set)"></tr>
       <tr data-record-id="9015" data-incident-title="Ampayon Flood" data-submitted-at="2026-06-14T15:20:00+08:00" data-college-code="CCIS" data-student-id="231-01488" data-full-name="Pascual, Bryan Kenneth R." data-program="BS Information Systems" data-address="Purok 7, Brgy. Ampayon, Butuan City" data-boarding-house="Creekside Student Pads" data-contact="0926-773-5591" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
 
-      <!-- Date Cluster 5: Nov 18, 2025 (3 submissions from last year) -->
+      <!-- Date Cluster 5: Nov 18, 2025 (3 submissions from 2025) -->
       <tr data-record-id="9016" data-incident-title="Ampayon Flood" data-submitted-at="2025-11-18T17:05:00+08:00" data-college-code="CAA" data-student-id="201-01322" data-full-name="Lim, Ferdinand Jose M." data-program="BS Agribusiness" data-address="Purok 8, Brgy. Ampayon, Butuan City" data-boarding-house="" data-contact="0917-554-1920" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Heavy-Duty Tarpaulin Sheet &amp; Solar Flashlight" data-relief-detail="Heavy-Duty Tarpaulin Sheet & Solar Flashlight (1 set), Family Food Pack (1 pack)"></tr>
       <tr data-record-id="9017" data-incident-title="Ampayon Flood" data-submitted-at="2025-11-18T15:30:00+08:00" data-college-code="CED" data-student-id="211-01744" data-full-name="Morales, Bianca Sophia N." data-program="Bachelor of Physical Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Ampayon East Dorm" data-contact="0919-802-6415" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Instant Fortified Porridge / Champorado Mix" data-relief-detail="Instant Fortified Porridge / Champorado Mix (4 pouches)"></tr>
       <tr data-record-id="9018" data-incident-title="CSU Incident" data-submitted-at="2025-11-18T14:10:00+08:00" data-college-code="COFES" data-student-id="221-00619" data-full-name="Salazar, Dominic Rey H." data-program="BS Forestry" data-address="Purok 7, Brgy. Ampayon, Butuan City" data-boarding-house="Maple Student House" data-contact="0936-447-8893" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Paracetamol &amp; Oral Rehydration Salts (ORS) Pack" data-relief-detail="Paracetamol & Oral Rehydration Salts (ORS) Pack (1 box)"></tr>
+
+      <!-- Date Cluster 6: Aug 22, 2025 (3 fictional historical submissions — Typhoon Carina Monsoon Surge) -->
+      <tr data-record-id="9019" data-incident-title="August 2025 Monsoon Surge" data-submitted-at="2025-08-22T16:15:00+08:00" data-college-code="CCIS" data-student-id="221-02310" data-full-name="Valdez, Jericho Raymund S." data-program="BS Computer Science" data-address="Purok 4, Brgy. Ampayon, Butuan City" data-boarding-house="Blue Roof Student Lodge" data-contact="0917-684-2190" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (1 pack), Bottled Drinking Water (1 case)"></tr>
+      <tr data-record-id="9020" data-incident-title="August 2025 Monsoon Surge" data-submitted-at="2025-08-22T14:50:00+08:00" data-college-code="CEGS" data-student-id="211-01887" data-full-name="Mendoza, Clarissa Jane P." data-program="BS Mining Engineering" data-address="Brgy. Tiniwisan, Butuan City" data-boarding-house="Sunshine Dormitory" data-contact="0928-319-7402" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Emergency Raincoat &amp; Dry Clothes Pack" data-relief-detail="Emergency Raincoat & Dry Clothes Pack (1 pack)"></tr>
+      <tr data-record-id="9021" data-incident-title="August 2025 Monsoon Surge" data-submitted-at="2025-08-22T11:30:00+08:00" data-college-code="CMNS" data-student-id="231-00941" data-full-name="Ramos, Patricia Anne G." data-program="BS Mathematics" data-address="Brgy. Taguibo, Butuan City" data-boarding-house="" data-contact="0939-502-8814" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Ready-to-Eat Canned Sardines &amp; Corned Beef" data-relief-detail="Ready-to-Eat Canned Sardines & Corned Beef (6 tins)"></tr>
+
+      <!-- Date Cluster 7: Feb 04, 2025 (3 fictional historical submissions — Shear Line Heavy Rainfall) -->
+      <tr data-record-id="9022" data-incident-title="February 2025 Shear Line Flood" data-submitted-at="2025-02-04T15:40:00+08:00" data-college-code="CHASS" data-student-id="211-02719" data-full-name="Gomez, Lorenzo Miguel D." data-program="AB Political Science" data-address="Purok 6, Brgy. Ampayon, Butuan City" data-boarding-house="St. Jude Boarding House" data-contact="0918-440-1129" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Folding Sleeping Mat &amp; Fleece Blanket Set" data-relief-detail="Folding Sleeping Mat & Fleece Blanket Set (1 set), Student Hygiene Kit (1 kit)"></tr>
+      <tr data-record-id="9023" data-incident-title="February 2025 Shear Line Flood" data-submitted-at="2025-02-04T13:20:00+08:00" data-college-code="COFES" data-student-id="201-01955" data-full-name="Estrada, Camille Joy R." data-program="BS Environmental Science" data-address="Brgy. Los Angeles, Butuan City" data-boarding-house="" data-contact="0927-885-6310" data-impact="Displaced" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (2 packs)"></tr>
+      <tr data-record-id="9024" data-incident-title="February 2025 Shear Line Flood" data-submitted-at="2025-02-04T10:15:00+08:00" data-college-code="CAA" data-student-id="221-01503" data-full-name="Torres, Emmanuel Joseph B." data-program="BS Agriculture" data-address="Brgy. Sumilihon, Butuan City" data-boarding-house="" data-contact="0946-210-9945" data-impact="Stranded" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Bottled Drinking Water (500ml x 24)" data-relief-detail="Bottled Drinking Water (1 case)"></tr>
+
+      <!-- Date Cluster 8: Oct 15, 2024 (3 fictional historical submissions — 2024 Archive) -->
+      <tr data-record-id="9025" data-incident-title="October 2024 Ampayon Flash Flood" data-submitted-at="2024-10-15T17:10:00+08:00" data-college-code="CED" data-student-id="201-02840" data-full-name="Villareal, Stephanie Mae L." data-program="Bachelor of Secondary Education" data-address="Purok 5, Brgy. Ampayon, Butuan City" data-boarding-house="Narra Student Dorm" data-contact="0917-932-4781" data-impact="House Flooded" data-status="Resolved" data-shelter="CSU Main Gymnasium" data-relief-status="Released" data-relief-item="Student Hygiene Kit (Soap, Toothpaste, Sanitary Pads)" data-relief-detail="Student Hygiene Kit (1 kit)"></tr>
+      <tr data-record-id="9026" data-incident-title="October 2024 Ampayon Flash Flood" data-submitted-at="2024-10-15T14:55:00+08:00" data-college-code="CCIS" data-student-id="211-00988" data-full-name="Evangelista, Kevin Joshua C." data-program="BS Information Technology" data-address="Purok 3, Brgy. Ampayon, Butuan City" data-boarding-house="Acacia Boarding House" data-contact="0919-571-3064" data-impact="Needs Relief" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="Family Food Pack (Rice, Canned Goods, Noodles)" data-relief-detail="Family Food Pack (1 pack)"></tr>
+      <tr data-record-id="9027" data-incident-title="October 2024 Ampayon Flash Flood" data-submitted-at="2024-10-15T11:25:00+08:00" data-college-code="CEGS" data-student-id="201-01477" data-full-name="Alvarez, Danica Rose T." data-program="BS Civil Engineering" data-address="Brgy. Bading, Butuan City" data-boarding-house="" data-contact="0935-618-2940" data-impact="Injured" data-status="Resolved" data-shelter="" data-relief-status="Released" data-relief-item="First Aid &amp; Trauma Dressing Kit" data-relief-detail="First Aid & Trauma Dressing Kit (1 kit)"></tr>
     </tbody>
   </table>
 
@@ -1586,17 +1765,303 @@
 
   <script src="/static/js/app.js?v=25"></script>
   <script>
+    /* =====================================================================
+     * YEAR / MONTH HISTORY DROPDOWN CALENDAR (ADMIN & COLLEGE PORTALS)
+     * ===================================================================== */
+    const HISTORY_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const HISTORY_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+    const historyCalState = {
+      admin: { selectedYear: 'all', selectedMonth: 'all', viewYear: 2026 },
+      college: { selectedYear: 'all', selectedMonth: 'all', viewYear: 2026 }
+    };
+
+    function getSeededStudentRecords() {
+      return Array.from(document.querySelectorAll('#htmlSeedStudents tbody tr')).map(tr => ({
+        recordId: tr.dataset.recordId || '',
+        incidentTitle: tr.dataset.incidentTitle || '',
+        submittedAt: tr.dataset.submittedAt || '',
+        collegeCode: tr.dataset.collegeCode || '',
+        studentId: tr.dataset.studentId || '',
+        fullName: tr.dataset.fullName || '',
+        program: tr.dataset.program || '',
+        address: tr.dataset.address || '',
+        boardingHouse: tr.dataset.boardingHouse || '',
+        contact: tr.dataset.contact || '',
+        impact: tr.dataset.impact || '',
+        status: tr.dataset.status || '',
+        shelter: tr.dataset.shelter || '',
+        reliefStatus: tr.dataset.reliefStatus || '',
+        reliefItem: tr.dataset.reliefItem || '',
+        reliefDetail: tr.dataset.reliefDetail || ''
+      }));
+    }
+
+    function getAvailableHistoryPeriods() {
+      const records = getSeededStudentRecords();
+      const years = new Set([2024, 2025, 2026]);
+      const monthCounts = {};
+
+      records.forEach(r => {
+        if (!r.submittedAt || r.submittedAt.length < 7) return;
+        const y = parseInt(r.submittedAt.slice(0, 4), 10);
+        const m = parseInt(r.submittedAt.slice(5, 7), 10);
+        if (!isNaN(y) && !isNaN(m)) {
+          years.add(y);
+          const key = `${y}-${String(m).padStart(2, '0')}`;
+          monthCounts[key] = (monthCounts[key] || 0) + 1;
+        }
+      });
+
+      return {
+        years: Array.from(years).sort((a, b) => b - a),
+        monthCounts
+      };
+    }
+
+    function toggleHistoryCalendar(portal, event) {
+      if (event) event.stopPropagation();
+      const otherPortal = portal === 'admin' ? 'college' : 'admin';
+      document.getElementById(`${otherPortal}HistoryCalPopover`)?.classList.add('hidden');
+
+      const popover = document.getElementById(`${portal}HistoryCalPopover`);
+      const btn = document.getElementById(`${portal}HistoryCalBtn`);
+      if (!popover) return;
+
+      const isHidden = popover.classList.contains('hidden');
+      if (isHidden) {
+        renderHistoryCalendarPopover(portal);
+        popover.classList.remove('hidden');
+        if (btn) btn.setAttribute('aria-expanded', 'true');
+      } else {
+        popover.classList.add('hidden');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    function renderHistoryCalendarPopover(portal) {
+      const popover = document.getElementById(`${portal}HistoryCalPopover`);
+      if (!popover) return;
+
+      const st = historyCalState[portal];
+      const { years, monthCounts } = getAvailableHistoryPeriods();
+      const minYear = Math.min(...years);
+      const maxYear = Math.max(...years);
+
+      const yearOptions = years.map(y =>
+        `<option value="${y}" ${y === st.viewYear ? 'selected' : ''}>${y}</option>`
+      ).join('');
+
+      const monthButtons = HISTORY_MONTH_NAMES.map((name, idx) => {
+        const mNum = idx + 1;
+        const key = `${st.viewYear}-${String(mNum).padStart(2, '0')}`;
+        const count = monthCounts[key] || 0;
+        const isActive = st.selectedYear === st.viewYear && st.selectedMonth === mNum;
+        const classes = [
+          'history-month-btn',
+          count > 0 ? 'has-data' : 'no-data',
+          isActive ? 'active' : ''
+        ].join(' ').trim();
+
+        return `<button type="button" class="${classes}" title="${HISTORY_MONTH_FULL[idx]} ${st.viewYear} (${count} record${count === 1 ? '' : 's'})" onclick="selectHistoryMonth('${portal}', ${st.viewYear}, ${mNum})">${name}</button>`;
+      }).join('');
+
+      popover.innerHTML = `
+        <div class="history-cal-header">
+          <button type="button" class="history-cal-nav-btn" ${st.viewYear <= minYear ? 'disabled' : ''} onclick="changeHistoryCalendarYear('${portal}', ${st.viewYear - 1}, event)" title="Previous Year">&lsaquo;</button>
+          <select class="history-cal-year-select" onchange="changeHistoryCalendarYear('${portal}', parseInt(this.value, 10), event)" aria-label="Select History Year">
+            ${yearOptions}
+          </select>
+          <button type="button" class="history-cal-nav-btn" ${st.viewYear >= maxYear ? 'disabled' : ''} onclick="changeHistoryCalendarYear('${portal}', ${st.viewYear + 1}, event)" title="Next Year">&rsaquo;</button>
+        </div>
+        <div class="history-cal-months">
+          ${monthButtons}
+        </div>
+        <div class="history-cal-footer">
+          <button type="button" class="history-cal-action primary" onclick="selectHistoryWholeYear('${portal}', ${st.viewYear})">Entire ${st.viewYear}</button>
+          <button type="button" class="history-cal-action" onclick="resetHistoryPeriod('${portal}')">All History</button>
+        </div>
+      `;
+    }
+
+    function changeHistoryCalendarYear(portal, newYear, event) {
+      if (event) event.stopPropagation();
+      historyCalState[portal].viewYear = newYear;
+      renderHistoryCalendarPopover(portal);
+    }
+
+    function selectHistoryMonth(portal, year, month) {
+      historyCalState[portal].selectedYear = year;
+      historyCalState[portal].selectedMonth = month;
+      historyCalState[portal].viewYear = year;
+      updateHistoryCalendarLabel(portal);
+      document.getElementById(`${portal}HistoryCalPopover`)?.classList.add('hidden');
+      applyHistoryPeriodFilter(portal);
+    }
+
+    function selectHistoryWholeYear(portal, year) {
+      historyCalState[portal].selectedYear = year;
+      historyCalState[portal].selectedMonth = 'all';
+      historyCalState[portal].viewYear = year;
+      updateHistoryCalendarLabel(portal);
+      document.getElementById(`${portal}HistoryCalPopover`)?.classList.add('hidden');
+      applyHistoryPeriodFilter(portal);
+    }
+
+    function resetHistoryPeriod(portal) {
+      historyCalState[portal].selectedYear = 'all';
+      historyCalState[portal].selectedMonth = 'all';
+      updateHistoryCalendarLabel(portal);
+      document.getElementById(`${portal}HistoryCalPopover`)?.classList.add('hidden');
+      applyHistoryPeriodFilter(portal);
+    }
+
+    function updateHistoryCalendarLabel(portal) {
+      const label = document.getElementById(`${portal}HistoryCalLabel`);
+      if (!label) return;
+      const { selectedYear, selectedMonth } = historyCalState[portal];
+      if (selectedYear === 'all') {
+        label.textContent = 'All History';
+      } else if (selectedMonth === 'all') {
+        label.textContent = `Year ${selectedYear}`;
+      } else {
+        label.textContent = `${HISTORY_MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`;
+      }
+    }
+
+    function matchesHistoryPeriod(isoDate, portal) {
+      const { selectedYear, selectedMonth } = historyCalState[portal];
+      if (selectedYear === 'all') return true;
+      if (!isoDate || isoDate.length < 7) return false;
+      const y = parseInt(isoDate.slice(0, 4), 10);
+      const m = parseInt(isoDate.slice(5, 7), 10);
+      if (y !== selectedYear) return false;
+      if (selectedMonth !== 'all' && m !== selectedMonth) return false;
+      return true;
+    }
+
+    function formatDisplayDate(isoDate) {
+      if (!isoDate) return '—';
+      const d = new Date(isoDate);
+      if (isNaN(d.getTime())) return isoDate.slice(0, 10);
+      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+
+    function applyHistoryPeriodFilter(portal) {
+      const allRecords = getSeededStudentRecords();
+      const filtered = allRecords.filter(r => matchesHistoryPeriod(r.submittedAt, portal));
+
+      if (portal === 'admin') {
+        // Update Affected Student Records (#fltBody) & Consolidated Table (#summaryStudentsBody)
+        const fltBody = document.getElementById('fltBody');
+        const fltCount = document.getElementById('fltCount');
+        if (fltBody) {
+          fltBody.innerHTML = filtered.length
+            ? filtered.map(r => `
+                <tr>
+                  <td>${formatDisplayDate(r.submittedAt)}</td>
+                  <td>${r.incidentTitle}</td>
+                  <td><strong>${r.collegeCode}</strong></td>
+                  <td>${r.studentId}</td>
+                  <td>${r.fullName}</td>
+                  <td>${r.program}</td>
+                  <td>${r.address}</td>
+                  <td>${r.impact}</td>
+                  <td>${r.reliefDetail || r.reliefStatus}</td>
+                  <td>${r.status}</td>
+                </tr>
+              `).join('')
+            : `<tr><td colspan="10" class="text-muted" style="text-align:center; padding:1rem;">No student records found for this year/month selection.</td></tr>`;
+        }
+        if (fltCount) {
+          fltCount.textContent = `Showing ${filtered.length} of ${allRecords.length} records`;
+        }
+
+        const summaryBody = document.getElementById('summaryStudentsBody');
+        if (summaryBody) {
+          summaryBody.innerHTML = filtered.length
+            ? filtered.map(r => `
+                <tr>
+                  <td><strong>${r.collegeCode}</strong></td>
+                  <td>${r.studentId}</td>
+                  <td>${r.fullName}</td>
+                  <td>${r.program}</td>
+                  <td>${r.address}</td>
+                  <td>${r.boardingHouse || '—'}</td>
+                  <td>${r.contact}</td>
+                  <td>${r.impact}</td>
+                  <td>${r.status}</td>
+                  <td>${r.shelter || '—'}</td>
+                  <td><button type="button" class="btn btn-outline btn-sm" onclick="openModal('modalCase')">Inspect</button></td>
+                </tr>
+              `).join('')
+            : `<tr><td colspan="11" class="text-muted" style="text-align:center; padding:1rem;">No consolidated records for the selected period.</td></tr>`;
+        }
+
+        // Update Admin KPI Counters for the selected year/month
+        const resolvedCount = filtered.filter(r => r.status.toLowerCase() === 'resolved').length;
+        const reliefReleased = filtered.filter(r => r.reliefStatus.toLowerCase() === 'released').length;
+        const reliefRequested = filtered.filter(r => r.reliefStatus && r.reliefStatus.toLowerCase() !== 'none').length;
+        const distinctIncidents = new Set(filtered.map(r => r.incidentTitle)).size;
+
+        const elTotal = document.getElementById('kpiTotal');
+        const elRelief = document.getElementById('kpiReliefGoods');
+        const elIncidents = document.getElementById('kpiIncidents');
+        const elResolved = document.getElementById('kpiResolved');
+        if (elTotal) elTotal.textContent = filtered.length;
+        if (elRelief) elRelief.textContent = `${reliefReleased} / ${reliefRequested}`;
+        if (elIncidents) elIncidents.textContent = distinctIncidents;
+        if (elResolved) elResolved.textContent = resolvedCount;
+      } else {
+        // Filter College Portal table (#myCollegeRecordsBody)
+        const selectedEntity = document.getElementById('loginUsername')?.value || '';
+        const activeColCode = selectedEntity.startsWith('CSU-') && selectedEntity !== 'CSU-NSRC'
+          ? selectedEntity.replace('CSU-', '')
+          : '';
+        const colRecords = activeColCode
+          ? filtered.filter(r => r.collegeCode === activeColCode)
+          : filtered;
+
+        const colBody = document.getElementById('myCollegeRecordsBody');
+        if (colBody) {
+          colBody.innerHTML = colRecords.length
+            ? colRecords.map(r => `
+                <tr>
+                  <td>${r.studentId}</td>
+                  <td>${r.fullName}</td>
+                  <td>${r.program}</td>
+                  <td>${r.address}</td>
+                  <td>${r.boardingHouse || '—'}</td>
+                  <td>${r.contact}</td>
+                  <td>${r.impact}</td>
+                  <td>${r.status}</td>
+                  <td>${r.shelter || '—'}</td>
+                  <td><button type="button" class="btn btn-outline btn-sm" onclick="openModal('modalEditStudent')">Edit</button></td>
+                </tr>
+              `).join('')
+            : `<tr><td colspan="10" class="text-muted" style="text-align:center; padding:1rem;">No college records found for this year/month selection.</td></tr>`;
+        }
+      }
+    }
+
+    window.addEventListener('click', (e) => {
+      if (!e.target.closest('.history-cal-wrap')) {
+        document.getElementById('adminHistoryCalPopover')?.classList.add('hidden');
+        document.getElementById('collegeHistoryCalPopover')?.classList.add('hidden');
+      }
+      if (!e.target.closest('.generate-summary-wrap')) {
+        document.getElementById('colSummaryDropdown')?.classList.add('hidden');
+      }
+    });
+
+    /* =====================================================================
+     * AUTOMATIC SUMMARY EXPORT (PDF & CSV) FOR COLLEGE PORTAL
+     * ===================================================================== */
     function toggleCollegeSummaryMenu(event) {
       if (event) event.stopPropagation();
       const menu = document.getElementById('colSummaryDropdown');
       if (menu) menu.classList.toggle('hidden');
     }
-
-    window.addEventListener('click', (e) => {
-      if (!e.target.closest('.generate-summary-wrap')) {
-        document.getElementById('colSummaryDropdown')?.classList.add('hidden');
-      }
-    });
 
     function getCollegeAutomaticSummaryData() {
       const collegeTitle = document.getElementById('colPortalTitle')?.innerText.trim() || 'College Focal Portal';
@@ -1604,6 +2069,7 @@
       const activeEvent = eventSelect && eventSelect.selectedIndex >= 0
         ? eventSelect.options[eventSelect.selectedIndex].text.trim()
         : 'All Events';
+      const historyPeriod = document.getElementById('collegeHistoryCalLabel')?.innerText.trim() || 'All History';
 
       const totalAffected = document.getElementById('myColTotal')?.innerText.trim() || '0';
       const reliefGoods = document.getElementById('myColReliefGoods')?.innerText.trim() || '0 / 0';
@@ -1634,6 +2100,7 @@
       return {
         collegeTitle,
         activeEvent,
+        historyPeriod,
         generatedAt: new Date().toLocaleString(),
         kpis: {
           totalAffected,
@@ -1650,12 +2117,13 @@
 
     function exportCollegeSummaryCSV() {
       document.getElementById('colSummaryDropdown')?.classList.add('hidden');
-      const { collegeTitle, activeEvent, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
+      const { collegeTitle, activeEvent, historyPeriod, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
       const lines = [];
 
       lines.push(['CSU NSRC — SUBMITTED COLLEGE RECORDS SUMMARY REPORT']);
       lines.push(['College / Portal', `"${collegeTitle.replace(/"/g, '""')}"`]);
       lines.push(['Active Incident Event', `"${activeEvent.replace(/"/g, '""')}"`]);
+      lines.push(['History Period Filter', `"${historyPeriod.replace(/"/g, '""')}"`]);
       lines.push(['Generated At', `"${generatedAt}"`]);
       lines.push(['Total Students Affected', kpis.totalAffected]);
       lines.push(['Relief Goods (Released / Requests)', `"${kpis.reliefGoods}"`]);
@@ -1700,18 +2168,16 @@
 
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-      const { collegeTitle, activeEvent, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
+      const { collegeTitle, activeEvent, historyPeriod, generatedAt, kpis, records } = getCollegeAutomaticSummaryData();
 
-      // Header Banner
       doc.setFontSize(15);
       doc.setTextColor(20, 83, 45);
       doc.text(`CSU NSRC — ${collegeTitle} Summary Report`, 40, 40);
 
       doc.setFontSize(9.5);
       doc.setTextColor(80);
-      doc.text(`Active Event: ${activeEvent}   |   Generated: ${generatedAt}`, 40, 56);
+      doc.text(`Active Event: ${activeEvent}   |   Period: ${historyPeriod}   |   Generated: ${generatedAt}`, 40, 56);
 
-      // KPI Summary Table
       doc.autoTable({
         startY: 68,
         head: [[
@@ -1738,7 +2204,6 @@
         margin: { left: 40, right: 40 }
       });
 
-      // Student Records Table (excludes Actions column)
       doc.autoTable({
         startY: doc.lastAutoTable.finalY + 14,
         head: [['Student ID', 'Full Name', 'Program', 'Address', 'Boarding House', 'Contact', 'Impact', 'NSRC Status', 'Shelter']],
