@@ -363,26 +363,44 @@ async function refreshDashboard() {
   // Merge HTML-seeded student records for the selected incident
   const dbStudents = dashboardData.students || [];
   const dbStudentIds = new Set(dbStudents.map((s) => String(s.student_id).toUpperCase()));
-  let seedForEvent = getHtmlSeedStudentsForIncident(activeIncidentId);
-  if (currentUser && currentUser.role !== "CSU_NSRC_ADMIN" && currentUser.college_code) {
-    seedForEvent = seedForEvent.filter((s) => s.college_code === currentUser.college_code);
-  }
-  const extraSeedStudents = seedForEvent.filter((s) => !dbStudentIds.has(String(s.student_id).toUpperCase()));
-  dashboardData.students = [...dbStudents, ...extraSeedStudents];
+  const allSeedForEvent = getHtmlSeedStudentsForIncident(activeIncidentId);
+  const allExtraSeed = allSeedForEvent.filter((s) => !dbStudentIds.has(String(s.student_id).toUpperCase()));
+  const mergedAllEventStudents = [...dbStudents, ...allExtraSeed];
 
-  // Recompute per-college stats so Summary Across All 7 CSU Colleges always reflects merged records
+  // Recompute per-college stats across ALL 7 colleges using backend college_stats + HTML-seeded counts
   if (Array.isArray(dashboardData.college_stats)) {
     dashboardData.college_stats = dashboardData.college_stats.map((c) => {
-      const colStudents = dashboardData.students.filter((s) => s.college_code === c.college_code);
-      return {
-        ...c,
-        total_affected: colStudents.length,
-        submitted: colStudents.filter((s) => s.current_status === "Submitted").length,
-        in_progress: colStudents.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
-        sheltered: colStudents.filter((s) => s.current_status === "Assisted / Sheltered").length,
-        resolved: colStudents.filter((s) => s.current_status === "Resolved").length
-      };
+      const seedColStudents = allExtraSeed.filter((s) => s.college_code === c.college_code);
+      if (currentUser && currentUser.role === "CSU_NSRC_ADMIN") {
+        const colStudents = mergedAllEventStudents.filter((s) => s.college_code === c.college_code);
+        return {
+          ...c,
+          total_affected: colStudents.length,
+          submitted: colStudents.filter((s) => s.current_status === "Submitted").length,
+          in_progress: colStudents.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
+          sheltered: colStudents.filter((s) => s.current_status === "Assisted / Sheltered").length,
+          resolved: colStudents.filter((s) => s.current_status === "Resolved").length
+        };
+      } else {
+        // For College Focal users, backend college_stats already holds exact DB counts per college;
+        // add any HTML-only seeded records for that college without exposing other colleges' student details.
+        return {
+          ...c,
+          total_affected: Number(c.total_affected || 0) + seedColStudents.length,
+          submitted: Number(c.submitted || 0) + seedColStudents.filter((s) => s.current_status === "Submitted").length,
+          in_progress: Number(c.in_progress || 0) + seedColStudents.filter((s) => ["Received / Verified", "Action in Progress"].includes(s.current_status)).length,
+          sheltered: Number(c.sheltered || 0) + seedColStudents.filter((s) => s.current_status === "Assisted / Sheltered").length,
+          resolved: Number(c.resolved || 0) + seedColStudents.filter((s) => s.current_status === "Resolved").length
+        };
+      }
     });
+  }
+
+  // Keep dashboardData.students scoped strictly to the logged-in college for College Focal users
+  if (currentUser && currentUser.role !== "CSU_NSRC_ADMIN" && currentUser.college_code) {
+    dashboardData.students = mergedAllEventStudents.filter((s) => s.college_code === currentUser.college_code);
+  } else {
+    dashboardData.students = mergedAllEventStudents;
   }
 
 
@@ -751,8 +769,21 @@ function renderCollegePortal() {
   document.getElementById("myColEvacuation").textContent = evacuatedCount;
   document.getElementById("myColResolved").textContent = totalResolved;
 
-
-  renderCollegePortalTable();
+  const allCollegesGrid = document.getElementById("collegePortalAllCollegesGrid");
+  if (allCollegesGrid && Array.isArray(dashboardData.college_stats)) {
+    allCollegesGrid.innerHTML = dashboardData.college_stats
+      .map((c) => {
+        const isOwn = c.college_code === currentUser.college_code;
+        return `
+        <div class="college-box readonly-box${isOwn ? " own-college" : ""}">
+          <strong>${c.college_code}${isOwn ? " (You)" : ""}</strong>
+          <small>${c.college_name}</small>
+          <div class="count">${c.total_affected}</div>
+          <span class="text-sm text-muted">${c.total_affected === 1 ? "1 report" : `${c.total_affected} reports`}</span>
+        </div>`;
+      })
+      .join("");
+  }
   if (window.renderCollegeInventory) window.renderCollegeInventory();
   if (window.refreshIncidentSummary) window.refreshIncidentSummary();
 }

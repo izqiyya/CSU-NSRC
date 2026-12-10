@@ -293,6 +293,10 @@ h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.01em; }
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 .college-box:hover { border-color: var(--csu-green); background: #fff; box-shadow: var(--shadow-md); }
+.college-box.readonly-box { cursor: default; }
+.college-box.readonly-box:hover { border-color: var(--border); background: var(--surface-alt); box-shadow: none; }
+.college-box.own-college { border-color: var(--csu-green); background: #f0fdf4; }
+.college-box.own-college:hover { border-color: var(--csu-green); background: #f0fdf4; }
 .college-box strong { display: block; color: var(--csu-green); font-size: 0.92rem; }
 .college-box small {
   display: block;
