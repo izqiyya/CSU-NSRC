@@ -2247,11 +2247,65 @@ function exportAftermathReport(incidentId) {
         `${t.item_name} ${t.party} ${t.recorded_by_name} ${t.move}`.toLowerCase().includes(q));
   }
 
+  function ensureCollegeSortControl() {
+    const searchEl = $("invSearch");
+    if (!searchEl || !searchEl.parentElement) return null;
+    let sel = $("colInvSort");
+    if (!sel) {
+      const wrap = document.createElement("div");
+      wrap.id = "colInvSortWrap";
+      wrap.style.cssText = "display:inline-flex; align-items:center; gap:0.45rem; flex-wrap:wrap;";
+      wrap.innerHTML = `
+        <label for="colInvSort" class="text-sm text-muted" style="margin:0; font-weight:600;">Sort by:</label>
+        <select id="colInvSort" style="padding:0.4rem 0.65rem; border:1px solid var(--border, #cbd5e1); border-radius:6px; font-size:0.875rem; background:#fff;">
+          <option value="listed_desc">Newest Listed First</option>
+          <option value="listed_asc">Oldest Listed First</option>
+          <option value="name">Item Name (A–Z)</option>
+          <option value="arrival_desc">Latest Arrival Date</option>
+          <option value="exp_asc">Earliest Expiration Date</option>
+          <option value="stock_asc">Lowest Stock First</option>
+          <option value="column">Table Column Header</option>
+        </select>
+      `;
+      searchEl.insertAdjacentElement("afterend", wrap);
+      sel = $("colInvSort");
+      sel.addEventListener("change", () => renderCollegeInventory());
+    }
+    const wrap = $("colInvSortWrap");
+    if (wrap) wrap.classList.toggle("hidden", tab !== "stock");
+    return sel;
+  }
+
+  function sortCollegeStockRows(list) {
+    const sel = ensureCollegeSortControl();
+    const mode = sel ? sel.value : "listed_desc";
+    if (mode === "column") {
+      const st = sortState.stock;
+      const colDef = COLS.stock.find((c) => c.key === st.key);
+      return list.slice().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
+    }
+    const last = (a, b, av, bv, dir) => (!av && !bv ? 0 : !av ? 1 : !bv ? -1 : dir * (av < bv ? -1 : av > bv ? 1 : 0));
+    const byId = (a, b) => (b.item_id || 0) - (a.item_id || 0);
+    const cmp = {
+      listed_desc: (a, b) => listedTs(b) - listedTs(a) || byId(a, b),
+      listed_asc: (a, b) => listedTs(a) - listedTs(b) || -byId(a, b),
+      name: (a, b) => String(a.item_name).localeCompare(String(b.item_name), undefined, { sensitivity: "base" }),
+      arrival_desc: (a, b) => last(a, b, getArrivedYMD(a), getArrivedYMD(b), -1) || listedTs(b) - listedTs(a),
+      exp_asc: (a, b) => last(a, b, a.expiration_date, b.expiration_date, 1),
+      stock_asc: (a, b) => Number(a.quantity_on_hand) - Number(b.quantity_on_hand)
+    }[mode];
+    return list.slice().sort(cmp);
+  }
+
   function renderCollegeInventory() {
     renderExpiryAlertBox("invExpiryAlert", tab === "stock");
+    ensureCollegeSortControl();
     const cols = COLS[tab], st = sortState[tab];
     const colDef = cols.find((c) => c.key === st.key);
-    const rows = rowsForTab().sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
+    const baseRows = rowsForTab();
+    const rows = tab === "stock"
+      ? sortCollegeStockRows(baseRows)
+      : baseRows.sort((a, b) => compare(colDef.type, a[st.key], b[st.key], st.dir));
 
     $("invHead").innerHTML = "<tr>" + cols.map((c) => {
       const active = c.key === st.key;
@@ -2261,7 +2315,12 @@ function exportAftermathReport(incidentId) {
     }).join("") + "</tr>";
 
     const total = tab === "stock" ? dashboardData.inventory.length : dashboardData.transactions.length;
-    $("invCount").textContent = `Showing ${rows.length} of ${total}`;
+    if (tab === "stock") {
+      const todayCount = dashboardData.inventory.filter((i) => listedIso(i) && phtDay(listedIso(i)) === phtToday()).length;
+      $("invCount").textContent = `Showing ${rows.length} of ${total} · ${todayCount} listed today`;
+    } else {
+      $("invCount").textContent = `Showing ${rows.length} of ${total}`;
+    }
     $("invTypeFilter").classList.toggle("hidden", tab !== "log");
     $("invNote").textContent = tab === "stock"
       ? "Stock on hand with expiration dates (set by CSU NSRC Central Admin) and dates received/released."
@@ -2315,6 +2374,9 @@ function exportAftermathReport(incidentId) {
     const st = sortState[tab], key = btn.dataset.key;
     if (st.key === key) st.dir = st.dir === "asc" ? "desc" : "asc";
     else { st.key = key; st.dir = COLS[tab].find((c) => c.key === key).type === "text" ? "asc" : "desc"; }
+    if (tab === "stock" && $("colInvSort")) {
+      $("colInvSort").value = "column";
+    }
     renderCollegeInventory();
   });
 
@@ -2828,6 +2890,15 @@ function exportAftermathReport(incidentId) {
       clockEl.textContent = formatLivePht();
       sortSelect.parentElement.appendChild(clockEl);
     }
+    const colSortWrap = document.getElementById("colInvSortWrap");
+    if (colSortWrap && !document.getElementById("colRealtimePhtClock")) {
+      const colClockEl = document.createElement("span");
+      colClockEl.id = "colRealtimePhtClock";
+      colClockEl.className = "badge badge-active";
+      colClockEl.style.fontVariantNumeric = "tabular-nums";
+      colClockEl.textContent = formatLivePht();
+      colSortWrap.appendChild(colClockEl);
+    }
     document.querySelectorAll("[data-realtime-pht]").forEach((el) => {
       el.textContent = formatLivePht();
     });
@@ -2837,6 +2908,8 @@ function exportAftermathReport(incidentId) {
     ensureClockBadge();
     const clockEl = document.getElementById("realtimePhtClock");
     if (clockEl) clockEl.textContent = formatLivePht();
+    const colClockEl = document.getElementById("colRealtimePhtClock");
+    if (colClockEl) colClockEl.textContent = formatLivePht();
   }, 1000);
 })();
 
